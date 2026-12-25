@@ -76,14 +76,35 @@ def init_db():
         existing_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(products)").fetchall()
         }
-        for column_name, definition in [
+                product_columns = [
             ("unit", "TEXT DEFAULT 'Piece'"),
             ("sale_type", "TEXT DEFAULT 'Retail / ችርቻሮ'"),
-            ("stock_quantity", "REAL DEFAULT 1")
-        ]:
-            if column_name not in existing_columns:
-                db.execute(f"ALTER TABLE products ADD COLUMN {column_name} {definition}")
+            ("stock_quantity", "REAL DEFAULT 1"),
+            ("wholesale_price", "REAL DEFAULT 0"),
+            ("wholesale_min_quantity", "REAL DEFAULT 1"),
+            ("pricing_method", "TEXT DEFAULT 'per_unit'")
+        ]
 
+        for column_name, definition in product_columns:
+            if column_name not in existing_columns:
+                db.execute(
+                    f"ALTER TABLE products ADD COLUMN {column_name} {definition}"
+                )
+
+        order_columns = {
+            row["name"]
+            for row in db.execute("PRAGMA table_info(orders)").fetchall()
+        }
+
+        if "unit_price" not in order_columns:
+            db.execute(
+                "ALTER TABLE orders ADD COLUMN unit_price REAL DEFAULT 0"
+            )
+
+        if "stock_returned" not in order_columns:
+            db.execute(
+                "ALTER TABLE orders ADD COLUMN stock_returned INTEGER DEFAULT 0"
+            )
         db.execute("""
             CREATE TABLE IF NOT EXISTS orders (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -388,7 +409,17 @@ def home():
             <img src="{{ url_for('static',filename='uploads/'+p.image) }}">
           {% endif %}
           <h3>{{ p.name }}</h3>
-          <p class="price">{{ "{:,.2f}".format(p.price) }} ETB</p>
+          <p class="price">
+  {{ "{:,.2f}".format(p.price) }} ETB / {{ p.unit or "Piece" }}
+</p>
+
+{% if p.wholesale_price and p.wholesale_price > 0 %}
+  <p>
+    Wholesale:
+    {{ "{:,.2f}".format(p.wholesale_price) }} ETB / {{ p.unit or "Piece" }}
+  </p>
+  <p>Minimum wholesale quantity: {{ p.wholesale_min_quantity }} {{ p.unit }}</p>
+{% endif %}
           <p>{{ p.category }}</p>
           <p>Unit: {{ p.unit or "Piece" }} | Stock: {{ p.stock_quantity or 0 }}</p>
           <p>{{ p.sale_type or "Retail / ችርቻሮ" }}</p>
@@ -507,6 +538,7 @@ def add_product():
         location = request.form.get("location", "").strip()
         unit = request.form.get("unit", "Piece").strip()
         sale_type = request.form.get("sale_type", SALE_TYPES[0]).strip()
+        pricing_method = request.form.get("pricing_method", "per_unit")
 
         if not name or category not in PRODUCT_CATEGORIES or not location:
             flash("Please complete all required fields.")
@@ -516,42 +548,71 @@ def add_product():
             flash("Invalid product options.")
             return redirect(url_for("add_product"))
 
-        try:
-            stock_quantity = float(request.form.get("stock_quantity", "1"))
-            if stock_quantity <= 0:
-                raise ValueError()
-        except ValueError:
-            flash("Enter a valid stock quantity.")
+        if pricing_method not in ["per_unit", "total_stock"]:
+            flash("Invalid pricing method.")
             return redirect(url_for("add_product"))
 
         try:
-            price = float(request.form.get("price", ""))
-            if price <= 0:
+            stock_quantity = float(request.form.get("stock_quantity", ""))
+            entered_price = float(request.form.get("price", ""))
+            wholesale_price = float(
+                request.form.get("wholesale_price", "0") or 0
+            )
+            wholesale_min_quantity = float(
+                request.form.get("wholesale_min_quantity", "1") or 1
+            )
+
+            if stock_quantity <= 0 or entered_price <= 0:
                 raise ValueError()
+
+            if wholesale_price < 0 or wholesale_min_quantity <= 0:
+                raise ValueError()
+
         except ValueError:
-            flash("Enter a valid price.")
+            flash("Enter valid quantity and prices.")
+            return redirect(url_for("add_product"))
+
+        # Calculate retail unit price
+        if pricing_method == "total_stock":
+            price = entered_price / stock_quantity
+        else:
+            price = entered_price
+
+        # Wholesale price is entered per unit
+        if "Wholesale" in sale_type and wholesale_price <= 0:
+            flash("Enter a valid wholesale price.")
+            return redirect(url_for("add_product"))
+
+        if "Both" in sale_type and wholesale_price <= 0:
+            flash("For Retail and Wholesale, enter wholesale price too.")
+            return redirect(url_for("add_product"))
+
+        if wholesale_price > 0 and wholesale_price > price:
+            flash("Wholesale price should not be higher than retail price.")
             return redirect(url_for("add_product"))
 
         file = request.files.get("image")
         filename = None
 
         if file and file.filename:
-
             if not allowed_file(file.filename):
                 flash("Only JPG, PNG and WEBP images are allowed.")
                 return redirect(url_for("add_product"))
 
             safe_name = secure_filename(file.filename)
             filename = str(uuid.uuid4()) + "_" + safe_name
-
             file.save(os.path.join(UPLOAD_FOLDER, filename))
 
         with get_db() as db:
             db.execute("""
                 INSERT INTO products
-                (user_id, name, category, description, price,
-                 location, image, unit, sale_type, stock_quantity)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (
+                    user_id, name, category, description, price,
+                    location, image, unit, sale_type, stock_quantity,
+                    wholesale_price, wholesale_min_quantity,
+                    pricing_method
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 session["user_id"],
                 name,
@@ -562,7 +623,10 @@ def add_product():
                 filename,
                 unit,
                 sale_type,
-                stock_quantity
+                stock_quantity,
+                wholesale_price,
+                wholesale_min_quantity,
+                pricing_method
             ))
 
         flash("Product added successfully!")
@@ -572,191 +636,159 @@ def add_product():
 
     <div class="card add-product-card">
 
-        <h2>Add Product / ዕቃ ያስገቡ</h2>
+      <h2>Add Product / ዕቃ ያስገቡ</h2>
 
-        <p class="muted">
-            Enter your product information below.
-            / የዕቃዎን መረጃ ከታች ያስገቡ።
-        </p>
+      <form method="POST" enctype="multipart/form-data">
 
-        <form method="POST" enctype="multipart/form-data">
+        <label>Product Name / የዕቃ ስም</label>
+        <input name="name" required placeholder="Flour, Sugar, Teff...">
 
-            <table class="form-table">
+        <label>Category / የዕቃ አይነት</label>
+        <select name="category" required>
+          <option value="">Select Category</option>
+          {% for c in categories %}
+            <option value="{{ c }}">{{ c }}</option>
+          {% endfor %}
+        </select>
 
-                <tbody>
+        <label>Unit / መለኪያ</label>
+        <select name="unit" required>
+          {% for u in units %}
+            <option value="{{ u }}">{{ u }}</option>
+          {% endfor %}
+        </select>
 
-                    <tr>
-                        <td class="field-label">
-                            Product Name / የዕቃ ስም
-                        </td>
-                        <td colspan="3">
-                            <input
-                                type="text"
-                                name="name"
-                                placeholder="Enter product name"
-                                required>
-                        </td>
-                    </tr>
+        <label>Selling Type / የሽያጭ አይነት</label>
+        <select name="sale_type" id="saleType" required>
+          {% for t in sale_types %}
+            <option value="{{ t }}">{{ t }}</option>
+          {% endfor %}
+        </select>
 
-                    <tr>
-                        <td class="field-label">
-                            Category / የዕቃ አይነት
-                        </td>
-                        <td>
-                            <select name="category" required>
-                                <option value="">Select Category</option>
-                                {% for c in categories %}
-                                <option value="{{ c }}">{{ c }}</option>
-                                {% endfor %}
-                            </select>
-                        </td>
+        <label>Pricing Method / የዋጋ አስገባገብ ዘዴ</label>
+        <select name="pricing_method" id="pricingMethod">
+          <option value="per_unit">Price per Unit / የአንድ መለኪያ ዋጋ</option>
+          <option value="total_stock">Total Stock Price / የጠቅላላ ዕቃ ዋጋ</option>
+        </select>
 
-                        <td class="field-label">
-                            Unit / መለኪያ
-                        </td>
-                        <td>
-                            <select name="unit" required>
-                                {% for u in units %}
-                                <option value="{{ u }}"
-                                    {% if u == "Piece" %}selected{% endif %}>
-                                    {{ u }}
-                                </option>
-                                {% endfor %}
-                            </select>
-                        </td>
-                    </tr>
+        <label>Available Stock / የዕቃ መጠን</label>
+        <input
+          type="number"
+          name="stock_quantity"
+          id="stockQuantity"
+          min="0.01"
+          step="0.01"
+          value="1"
+          required>
 
-                    <tr>
-                        <td class="field-label">
-                            Selling Type / የሽያጭ አይነት
-                        </td>
-                        <td>
-                            <select name="sale_type" required>
-                                {% for t in sale_types %}
-                                <option value="{{ t }}">{{ t }}</option>
-                                {% endfor %}
-                            </select>
-                        </td>
+        <label id="priceLabel">Retail Price per Unit (ETB)</label>
+        <input
+          type="number"
+          name="price"
+          id="retailPrice"
+          min="0.01"
+          step="0.01"
+          required>
 
-                        <td class="field-label">
-                            Stock Quantity / የእቃ ብዛት
-                        </td>
-                        <td>
-                            <input
-                                type="number"
-                                name="stock_quantity"
-                                min="0.01"
-                                step="0.01"
-                                value="1"
-                                required>
-                        </td>
-                    </tr>
+        <div id="wholesaleFields" style="display:none">
 
-                    <tr>
-                        <td class="field-label">
-                            Price (ETB) / ዋጋ
-                        </td>
-                        <td>
-                            <input
-                                type="number"
-                                name="price"
-                                min="0.01"
-                                step="0.01"
-                                placeholder="Enter price in ETB"
-                                required>
-                        </td>
+          <h3>Wholesale Settings / የጅምላ ሽያጭ</h3>
 
-                        <td class="field-label">
-                            Location / አካባቢ
-                        </td>
-                        <td>
-                            <input
-                                type="text"
-                                name="location"
-                                placeholder="Addis Ababa, Bole..."
-                                required>
-                        </td>
-                    </tr>
+          <label>Wholesale Price per Unit (ETB)</label>
+          <input
+            type="number"
+            name="wholesale_price"
+            id="wholesalePrice"
+            min="0"
+            step="0.01"
+            value="0">
 
-                    <tr>
-                        <td class="field-label">
-                            Description / መግለጫ
-                        </td>
-                        <td colspan="3">
-                            <textarea
-                                name="description"
-                                rows="4"
-                                placeholder="Describe your product..."></textarea>
-                        </td>
-                    </tr>
+          <label>Minimum Wholesale Quantity / የጅምላ ዝቅተኛ መጠን</label>
+          <input
+            type="number"
+            name="wholesale_min_quantity"
+            min="0.01"
+            step="0.01"
+            value="1">
 
-                    <tr>
-                        <td class="field-label">
-                            Product Photo / የዕቃ ፎቶ
-                        </td>
-                        <td colspan="3">
+        </div>
 
-                            <input
-                                type="file"
-                                name="image"
-                                id="productImage"
-                                accept=".jpg,.jpeg,.png,.webp,image/*">
+        <div class="card">
+          <h3>Automatic Price Preview / የዋጋ ስሌት</h3>
+          <p id="pricePreview">Enter quantity and price.</p>
+        </div>
 
-                            <img
-                                id="imagePreview"
-                                class="image-preview"
-                                alt="Product image preview">
+        <label>Location / አካባቢ</label>
+        <input name="location" placeholder="Addis Ababa, Bole..." required>
 
-                            <p class="muted">
-                                JPG, PNG or WEBP. Maximum 5 MB.
-                            </p>
+        <label>Description / መግለጫ</label>
+        <textarea name="description" rows="4"></textarea>
 
-                        </td>
-                    </tr>
+        <label>Product Photo / የዕቃ ፎቶ</label>
+        <input
+          type="file"
+          name="image"
+          accept=".jpg,.jpeg,.png,.webp">
 
-                </tbody>
+        <button class="publish-btn" type="submit">
+          Publish Product / ዕቃውን አስገባ
+        </button>
 
-            </table>
-
-            <button type="submit" class="publish-btn">
-                Publish Product / ዕቃውን አስገባ
-            </button>
-
-        </form>
-
+      </form>
     </div>
 
     <script>
-    const productImage = document.getElementById("productImage");
-    const imagePreview = document.getElementById("imagePreview");
+    const saleType = document.getElementById("saleType");
+    const pricingMethod = document.getElementById("pricingMethod");
+    const stockQuantity = document.getElementById("stockQuantity");
+    const retailPrice = document.getElementById("retailPrice");
+    const wholesaleFields = document.getElementById("wholesaleFields");
+    const pricePreview = document.getElementById("pricePreview");
+    const priceLabel = document.getElementById("priceLabel");
 
-    productImage.addEventListener("change", function() {
+    function updateProductPreview() {
 
-        const file = this.files[0];
+        const type = saleType.value;
+        const method = pricingMethod.value;
 
-        if (!file) {
-            imagePreview.style.display = "none";
-            imagePreview.removeAttribute("src");
-            return;
+        wholesaleFields.style.display =
+            (type.includes("Wholesale") || type.includes("Both"))
+            ? "block" : "none";
+
+        priceLabel.textContent =
+            method === "total_stock"
+            ? "Total Price for All Stock (ETB)"
+            : "Retail Price per Unit (ETB)";
+
+        const quantity = parseFloat(stockQuantity.value);
+        const enteredPrice = parseFloat(retailPrice.value);
+
+        if (quantity > 0 && enteredPrice > 0) {
+
+            const unitPrice = method === "total_stock"
+                ? enteredPrice / quantity
+                : enteredPrice;
+
+            pricePreview.textContent =
+                "Retail unit price: " + unitPrice.toFixed(2) + " ETB";
+        } else {
+            pricePreview.textContent = "Enter quantity and price.";
         }
+    }
 
-        if (file.size > 5 * 1024 * 1024) {
-            alert("Image must be maximum 5 MB.");
-            this.value = "";
-            imagePreview.style.display = "none";
-            return;
-        }
+    saleType.addEventListener("change", updateProductPreview);
+    pricingMethod.addEventListener("change", updateProductPreview);
+    stockQuantity.addEventListener("input", updateProductPreview);
+    retailPrice.addEventListener("input", updateProductPreview);
 
-        imagePreview.src = URL.createObjectURL(file);
-        imagePreview.style.display = "block";
-    });
+    updateProductPreview();
     </script>
 
     """,
     categories=PRODUCT_CATEGORIES,
     units=PRODUCT_UNITS,
-    sale_types=SALE_TYPES)
-
+    sale_types=SALE_TYPES
+    )
 
 
 # ---------------- PRODUCT DETAILS ----------------
@@ -812,6 +844,7 @@ def product_detail(product_id):
 @app.route("/order/<int:product_id>", methods=["GET", "POST"])
 @login_required
 def place_order(product_id):
+
     with get_db() as db:
         p = db.execute("""
             SELECT * FROM products
@@ -826,44 +859,161 @@ def place_order(product_id):
         return redirect(url_for("home"))
 
     if request.method == "POST":
+
         message = request.form.get("message", "").strip()
+
         try:
-            quantity = int(request.form.get("quantity", "1"))
-            if quantity < 1 or quantity > 100:
+            quantity = float(request.form.get("quantity", "1"))
+
+            if quantity <= 0 or quantity > p["stock_quantity"]:
                 raise ValueError()
-        except ValueError:
-            flash("Enter a valid quantity.")
+
+        except (ValueError, TypeError):
+            flash("Enter a valid quantity within available stock.")
             return redirect(url_for("place_order", product_id=product_id))
 
+        sale_type = p["sale_type"] or "Retail / ችርቻሮ"
+
+        # Select the correct price
+        if "Wholesale" in sale_type and "Both" not in sale_type:
+            unit_price = p["wholesale_price"] or p["price"]
+
+        elif "Both" in sale_type and quantity >= p["wholesale_min_quantity"]:
+            unit_price = p["wholesale_price"] or p["price"]
+
+        else:
+            unit_price = p["price"]
+
+        total_price = unit_price * quantity
+
         with get_db() as db:
+
+            # Reduce stock only if enough stock remains
+            result = db.execute("""
+                UPDATE products
+                SET stock_quantity = stock_quantity - ?
+                WHERE id = ?
+                AND status = 'Available'
+                AND stock_quantity >= ?
+            """, (quantity, product_id, quantity))
+
+            if result.rowcount != 1:
+                flash("Not enough stock available.")
+                return redirect(url_for("home"))
+
             db.execute("""
                 INSERT INTO orders
-                (product_id,buyer_id,seller_id,quantity,message)
-                VALUES(?,?,?,?,?)
+                (
+                    product_id, buyer_id, seller_id,
+                    quantity, message, unit_price
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
             """, (
-                product_id, session["user_id"],
-                p["user_id"], quantity, message
+                product_id,
+                session["user_id"],
+                p["user_id"],
+                quantity,
+                message,
+                unit_price
             ))
 
-        flash("Your order has been submitted!")
+        flash(
+            "Order submitted! Total: "
+            + format(total_price, ",.2f")
+            + " ETB"
+        )
+
         return redirect(url_for("my_orders"))
 
     return page("Place Order", """
     <div class="card">
+
       <h2>Place Order / ትዕዛዝ ያስገቡ</h2>
+
       <h3>{{ p.name }}</h3>
-      <p class="price">{{ "{:,.2f}".format(p.price) }} ETB</p>
+
+      <p>Retail price:
+        <b>{{ "{:,.2f}".format(p.price) }} ETB / {{ p.unit }}</b>
+      </p>
+
+      {% if p.wholesale_price and p.wholesale_price > 0 %}
+        <p>Wholesale price:
+          <b>{{ "{:,.2f}".format(p.wholesale_price) }} ETB / {{ p.unit }}</b>
+        </p>
+        <p>Minimum wholesale quantity:
+          {{ p.wholesale_min_quantity }} {{ p.unit }}
+        </p>
+      {% endif %}
+
+      <p>Available stock:
+        <b>{{ p.stock_quantity }} {{ p.unit }}</b>
+      </p>
+
       <form method="POST">
-        <label>Quantity / ብዛት</label>
-        <input type="number" name="quantity" value="1"
-               min="1" max="100" required>
+
+        <label>Quantity / የሚፈልጉት መጠን</label>
+
+        <input
+          type="number"
+          name="quantity"
+          id="orderQuantity"
+          min="0.01"
+          max="{{ p.stock_quantity }}"
+          step="0.01"
+          value="1"
+          required>
+
+        <p id="orderTotal" class="price"></p>
+
         <label>Message to Seller / ለሻጩ መልዕክት</label>
         <textarea name="message"></textarea>
-        <button>Confirm Order / ትዕዛዝ አረጋግጥ</button>
+
+        <button type="submit">
+          Confirm Order / ትዕዛዝ አረጋግጥ
+        </button>
+
       </form>
     </div>
-    """, p=p)
 
+    <script>
+    const quantityInput = document.getElementById("orderQuantity");
+    const totalDisplay = document.getElementById("orderTotal");
+
+    const retailPrice = {{ p.price|tojson }};
+    const wholesalePrice = {{ p.wholesale_price|default(0)|tojson }};
+    const minimumWholesale = {{ p.wholesale_min_quantity|default(1)|tojson }};
+    const saleType = {{ (p.sale_type or "")|tojson }};
+    const unit = {{ (p.unit or "Piece")|tojson }};
+
+    function calculateOrder() {
+
+        const quantity = parseFloat(quantityInput.value);
+
+        let price = retailPrice;
+
+        if (saleType.includes("Wholesale") && !saleType.includes("Both")) {
+            price = wholesalePrice > 0 ? wholesalePrice : retailPrice;
+        } else if (
+            saleType.includes("Both") &&
+            quantity >= minimumWholesale
+        ) {
+            price = wholesalePrice > 0 ? wholesalePrice : retailPrice;
+        }
+
+        if (quantity > 0) {
+            totalDisplay.textContent =
+                "Total: " + (quantity * price).toFixed(2) +
+                " ETB (" + price.toFixed(2) + " ETB / " + unit + ")";
+        } else {
+            totalDisplay.textContent = "";
+        }
+    }
+
+    quantityInput.addEventListener("input", calculateOrder);
+    calculateOrder();
+    </script>
+
+    """, p=p)
 
 # ---------------- BUYER ORDERS ----------------
 
@@ -871,16 +1021,16 @@ def place_order(product_id):
 @login_required
 def my_orders():
     with get_db() as db:
-        orders = db.execute("""
+               orders = db.execute("""
             SELECT orders.*, products.name AS product_name,
-                   products.price, users.name AS seller_name
+                   products.price, products.unit,
+                   users.name AS seller_name
             FROM orders
             JOIN products ON orders.product_id=products.id
             JOIN users ON orders.seller_id=users.id
             WHERE orders.buyer_id=?
             ORDER BY orders.id DESC
         """, (session["user_id"],)).fetchall()
-
     return page("My Orders", """
     <div class="card">
       <h2>My Orders / የእኔ ትዕዛዞች</h2>
