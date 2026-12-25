@@ -45,6 +45,21 @@ def get_db():
 
 def init_db():
     with get_db() as db:
+                db.execute("""
+            CREATE TABLE IF NOT EXISTS orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id INTEGER NOT NULL,
+                buyer_id INTEGER NOT NULL,
+                seller_id INTEGER NOT NULL,
+                quantity REAL DEFAULT 1,
+                message TEXT,
+                status TEXT DEFAULT 'Pending',
+                unit_price REAL DEFAULT 0,
+                stock_returned INTEGER DEFAULT 0,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(product_id) REFERENCES products(id)
+            )
+        """)
         db.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1020,74 +1035,127 @@ def place_order(product_id):
 @app.route("/my-orders")
 @login_required
 def my_orders():
+
     with get_db() as db:
-               orders = db.execute("""
-            SELECT orders.*, products.name AS product_name,
-                   products.price, products.unit,
+        orders = db.execute("""
+            SELECT orders.*,
+                   products.name AS product_name,
+                   products.price AS product_price,
+                   products.unit,
                    users.name AS seller_name
             FROM orders
-            JOIN products ON orders.product_id=products.id
-            JOIN users ON orders.seller_id=users.id
-            WHERE orders.buyer_id=?
+            JOIN products ON orders.product_id = products.id
+            JOIN users ON orders.seller_id = users.id
+            WHERE orders.buyer_id = ?
             ORDER BY orders.id DESC
         """, (session["user_id"],)).fetchall()
+
     return page("My Orders", """
     <div class="card">
       <h2>My Orders / የእኔ ትዕዛዞች</h2>
+
       {% for o in orders %}
+        {% set unit_price = o.unit_price if o.unit_price and o.unit_price > 0 else o.product_price %}
+
         <hr>
+
         <h3>{{ o.product_name }}</h3>
+
         <p>Seller: {{ o.seller_name }}</p>
-        <p>Quantity: {{ o.quantity }}</p>
-        <p>Total: {{ "{:,.2f}".format(o.price * o.quantity) }} ETB</p>
+
+        <p>
+          Quantity: {{ o.quantity }} {{ o.unit or "Piece" }}
+        </p>
+
+        <p>
+          Unit Price:
+          {{ "{:,.2f}".format(unit_price) }} ETB
+        </p>
+
+        <p>
+          Order Total:
+          {{ "{:,.2f}".format(unit_price * o.quantity) }} ETB
+        </p>
+
         <p>Status: <b>{{ o.status }}</b></p>
+
       {% else %}
         <p>No orders yet.</p>
       {% endfor %}
     </div>
     """, orders=orders)
-
-
+    
 # ---------------- SELLER ORDERS ----------------
 
 @app.route("/seller-orders")
 @login_required
 def seller_orders():
+
     with get_db() as db:
         orders = db.execute("""
-            SELECT orders.*, products.name AS product_name,
-                   users.name AS buyer_name, users.phone AS buyer_phone
+            SELECT orders.*,
+                   products.name AS product_name,
+                   products.price AS product_price,
+                   products.unit,
+                   users.name AS buyer_name,
+                   users.phone AS buyer_phone
             FROM orders
-            JOIN products ON orders.product_id=products.id
-            JOIN users ON orders.buyer_id=users.id
-            WHERE orders.seller_id=?
+            JOIN products ON orders.product_id = products.id
+            JOIN users ON orders.buyer_id = users.id
+            WHERE orders.seller_id = ?
             ORDER BY orders.id DESC
         """, (session["user_id"],)).fetchall()
 
     return page("Seller Orders", """
     <div class="card">
       <h2>Customer Orders / የደንበኞች ትዕዛዝ</h2>
+
       {% for o in orders %}
+
+        {% set unit_price = o.unit_price if o.unit_price and o.unit_price > 0 else o.product_price %}
+
         <hr>
+
         <h3>{{ o.product_name }}</h3>
+
         <p>Buyer: {{ o.buyer_name }}</p>
         <p>Phone: {{ o.buyer_phone }}</p>
-        <p>Quantity: {{ o.quantity }}</p>
+
+        <p>
+          Quantity: {{ o.quantity }} {{ o.unit or "Piece" }}
+        </p>
+
+        <p>
+          Unit Price:
+          {{ "{:,.2f}".format(unit_price) }} ETB
+        </p>
+
+        <p>
+          Order Total:
+          {{ "{:,.2f}".format(unit_price * o.quantity) }} ETB
+        </p>
+
         <p>Message: {{ o.message }}</p>
+
         <p>Status: <b>{{ o.status }}</b></p>
+
         <form method="POST" action="/update-order/{{ o.id }}">
           <select name="status">
             {% for s in ['Pending','Accepted','Completed','Cancelled'] %}
-              <option value="{{ s }}" {% if o.status==s %}selected{% endif %}>
+              <option value="{{ s }}"
+                {% if o.status == s %}selected{% endif %}>
                 {{ s }}
               </option>
             {% endfor %}
           </select>
-          <button>Update Status</button>
+
+          <button type="submit">Update Status</button>
         </form>
+
       {% else %}
         <p>No customer orders yet.</p>
       {% endfor %}
+
     </div>
     """, orders=orders)
 
