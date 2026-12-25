@@ -28,6 +28,13 @@ app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
 
 
+# Product categories and selling options
+PRODUCT_CATEGORIES = ['Food & Groceries', 'Pasta & Macaroni', 'Flour & Sugar', 'Rice & Grains', 'Pulses & Legumes', 'Nuts & Snacks', 'Spices & Seasonings', 'Cooking Oil', 'Bath & Body Soap', 'Laundry & Cleaning', 'Agriculture & Seeds', 'Livestock & Animal Products', 'Electronics', 'Phones', 'Computers', 'Cars & Motorcycles', 'Houses & Buildings', 'Land', 'Clothing', 'Shoes', 'Furniture & Household', 'Machinery & Equipment', 'Construction Materials', 'Beauty & Personal Care', 'Other']
+PRODUCT_UNITS = ["Piece", "kg", "gram", "quintal", "ton", "liter", "ml",
+                 "pack", "carton", "bag", "bottle", "set", "meter", "pair"]
+SALE_TYPES = ["Retail / ችርቻሮ", "Wholesale / ጅምላ", "Both / ሁለቱም"]
+
+
 # ---------------- DATABASE ----------------
 
 def get_db():
@@ -64,6 +71,18 @@ def init_db():
                 FOREIGN KEY(user_id) REFERENCES users(id)
             )
         """)
+
+        # Add new marketplace fields to existing databases without deleting products.
+        existing_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(products)").fetchall()
+        }
+        for column_name, definition in [
+            ("unit", "TEXT DEFAULT 'Piece'"),
+            ("sale_type", "TEXT DEFAULT 'Retail / ችርቻሮ'"),
+            ("stock_quantity", "REAL DEFAULT 1")
+        ]:
+            if column_name not in existing_columns:
+                db.execute(f"ALTER TABLE products ADD COLUMN {column_name} {definition}")
 
         db.execute("""
             CREATE TABLE IF NOT EXISTS orders (
@@ -273,6 +292,8 @@ def home():
           <h3>{{ p.name }}</h3>
           <p class="price">{{ "{:,.2f}".format(p.price) }} ETB</p>
           <p>{{ p.category }}</p>
+          <p>Unit: {{ p.unit or "Piece" }} | Stock: {{ p.stock_quantity or 0 }}</p>
+          <p>{{ p.sale_type or "Retail / ችርቻሮ" }}</p>
           <p class="muted">{{ p.location }}</p>
           <a class="btn" href="/product/{{ p.id }}">View Details</a>
         </div>
@@ -280,12 +301,7 @@ def home():
         <p>No products found. / እስካሁን ዕቃ አልተገኘም።</p>
       {% endfor %}
     </div>
-    """, products=products,
-    categories=[
-        "Electronics", "Phones", "Computers", "Cars",
-        "Houses", "Clothing", "Furniture",
-        "Shoes", "Land", "Other"
-    ])
+    """, products=products, categories=PRODUCT_CATEGORIES)
 
 
 # ---------------- REGISTER ----------------
@@ -388,6 +404,16 @@ def add_product():
         category = request.form.get("category", "")
         description = request.form.get("description", "").strip()
         location = request.form.get("location", "").strip()
+        unit = request.form.get("unit", "Piece").strip()
+        sale_type = request.form.get("sale_type", SALE_TYPES[0]).strip()
+
+        try:
+            stock_quantity = float(request.form.get("stock_quantity", "1"))
+            if stock_quantity <= 0:
+                raise ValueError()
+        except ValueError:
+            flash("Enter a valid stock quantity.")
+            return redirect(url_for("add_product"))
 
         try:
             price = float(request.form.get("price", ""))
@@ -416,11 +442,13 @@ def add_product():
         with get_db() as db:
             db.execute("""
                 INSERT INTO products
-                (user_id,name,category,description,price,location,image)
-                VALUES(?,?,?,?,?,?,?)
+                (user_id,name,category,description,price,location,image,
+                 unit,sale_type,stock_quantity)
+                VALUES(?,?,?,?,?,?,?,?,?,?)
             """, (
                 session["user_id"], name, category,
-                description, price, location, filename
+                description, price, location, filename,
+                unit, sale_type, stock_quantity
             ))
 
         flash("Product added successfully!")
@@ -440,6 +468,24 @@ def add_product():
           {% endfor %}
         </select>
 
+        <label>Unit / መለኪያ</label>
+        <select name="unit" required>
+          {% for u in units %}
+            <option value="{{ u }}">{{ u }}</option>
+          {% endfor %}
+        </select>
+
+        <label>Selling Type / የሽያጭ አይነት</label>
+        <select name="sale_type" required>
+          {% for t in sale_types %}
+            <option value="{{ t }}">{{ t }}</option>
+          {% endfor %}
+        </select>
+
+        <label>Available Stock / ያለ ክምችት ብዛት</label>
+        <input type="number" name="stock_quantity" min="0.01"
+               step="0.01" value="1" required>
+
         <label>Description / መግለጫ</label>
         <textarea name="description" rows="4"></textarea>
 
@@ -456,11 +502,8 @@ def add_product():
         <button type="submit">Publish Product / ዕቃውን አስገባ</button>
       </form>
     </div>
-    """, categories=[
-        "Electronics", "Phones", "Computers", "Cars",
-        "Houses", "Clothing", "Furniture",
-        "Shoes", "Land", "Other"
-    ])
+    """, categories=PRODUCT_CATEGORIES,
+         units=PRODUCT_UNITS, sale_types=SALE_TYPES)
 
 
 # ---------------- PRODUCT DETAILS ----------------
@@ -490,6 +533,9 @@ def product_detail(product_id):
       <h1>{{ p.name }}</h1>
       <p class="price">{{ "{:,.2f}".format(p.price) }} ETB</p>
       <p><b>Category:</b> {{ p.category }}</p>
+      <p><b>Unit:</b> {{ p.unit or "Piece" }}</p>
+      <p><b>Selling type:</b> {{ p.sale_type or "Retail / ችርቻሮ" }}</p>
+      <p><b>Available stock:</b> {{ p.stock_quantity or 0 }} {{ p.unit or "Piece" }}</p>
       <p><b>Description:</b> {{ p.description }}</p>
       <p><b>Location:</b> {{ p.location }}</p>
       <hr>
