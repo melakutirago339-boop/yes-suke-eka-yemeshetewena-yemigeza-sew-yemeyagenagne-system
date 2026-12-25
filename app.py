@@ -183,6 +183,104 @@ button,.btn {
 .flash {background:#e4f7ed;padding:12px;border-radius:8px;margin-bottom:12px}
 footer {text-align:center;padding:25px;color:#718096}
 a {color:#087f65}
+
+/* Professional Add Product Form */
+.add-product-card {
+    max-width: 1150px;
+    margin: 25px auto;
+    padding: 30px;
+}
+
+.add-product-card h2 {
+    color: #102b46;
+    font-size: 27px;
+    margin-bottom: 8px;
+}
+
+.form-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 22px;
+}
+
+.form-table td {
+    padding: 12px;
+    border: 1px solid #dce4ec;
+    vertical-align: middle;
+}
+
+.form-table .field-label {
+    background: #f0f5fa;
+    font-weight: bold;
+    width: 16%;
+    color: #203047;
+}
+
+.form-table input,
+.form-table select,
+.form-table textarea {
+    width: 100%;
+    min-height: 48px;
+    padding: 12px;
+    margin: 0;
+    font-size: 16px;
+    border: 1px solid #cbd5e1;
+    border-radius: 7px;
+}
+
+.form-table textarea {
+    min-height: 110px;
+}
+
+.publish-btn {
+    width: 100%;
+    min-height: 58px;
+    font-size: 19px;
+    font-weight: bold;
+    margin-top: 22px;
+}
+
+.image-preview {
+    display: none;
+    max-width: 220px;
+    max-height: 180px;
+    object-fit: contain;
+    margin-top: 12px;
+    border-radius: 10px;
+    border: 1px solid #ddd;
+}
+
+@media (max-width: 700px) {
+    .add-product-card {
+        padding: 14px;
+    }
+
+    .form-table,
+    .form-table tbody,
+    .form-table tr,
+    .form-table td {
+        display: block;
+        width: 100%;
+    }
+
+    .form-table tr {
+        margin-bottom: 14px;
+        border: 1px solid #dce4ec;
+        border-radius: 8px;
+        overflow: hidden;
+    }
+
+    .form-table td {
+        border: none;
+        padding: 9px;
+    }
+
+    .form-table .field-label {
+        width: 100%;
+        padding-bottom: 3px;
+    }
+}
+
 </style>
 """
 
@@ -394,18 +492,29 @@ def logout():
     return redirect(url_for("home"))
 
 
+
 # ---------------- ADD PRODUCT ----------------
 
 @app.route("/add-product", methods=["GET", "POST"])
 @login_required
 def add_product():
+
     if request.method == "POST":
+
         name = request.form.get("name", "").strip()
-        category = request.form.get("category", "")
+        category = request.form.get("category", "").strip()
         description = request.form.get("description", "").strip()
         location = request.form.get("location", "").strip()
         unit = request.form.get("unit", "Piece").strip()
         sale_type = request.form.get("sale_type", SALE_TYPES[0]).strip()
+
+        if not name or category not in PRODUCT_CATEGORIES or not location:
+            flash("Please complete all required fields.")
+            return redirect(url_for("add_product"))
+
+        if unit not in PRODUCT_UNITS or sale_type not in SALE_TYPES:
+            flash("Invalid product options.")
+            return redirect(url_for("add_product"))
 
         try:
             stock_quantity = float(request.form.get("stock_quantity", "1"))
@@ -427,83 +536,227 @@ def add_product():
         filename = None
 
         if file and file.filename:
+
             if not allowed_file(file.filename):
                 flash("Only JPG, PNG and WEBP images are allowed.")
                 return redirect(url_for("add_product"))
 
             safe_name = secure_filename(file.filename)
             filename = str(uuid.uuid4()) + "_" + safe_name
-            file.save(os.path.join(UPLOAD_FOLDER, filename))
 
-        if not name or not category or not location:
-            flash("Complete all required fields.")
-            return redirect(url_for("add_product"))
+            file.save(os.path.join(UPLOAD_FOLDER, filename))
 
         with get_db() as db:
             db.execute("""
                 INSERT INTO products
-                (user_id,name,category,description,price,location,image,
-                 unit,sale_type,stock_quantity)
-                VALUES(?,?,?,?,?,?,?,?,?,?)
+                (user_id, name, category, description, price,
+                 location, image, unit, sale_type, stock_quantity)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
-                session["user_id"], name, category,
-                description, price, location, filename,
-                unit, sale_type, stock_quantity
+                session["user_id"],
+                name,
+                category,
+                description,
+                price,
+                location,
+                filename,
+                unit,
+                sale_type,
+                stock_quantity
             ))
 
         flash("Product added successfully!")
         return redirect(url_for("home"))
 
     return page("Add Product", """
-    <div class="card">
-      <h2>Add Product / ዕቃ ያስገቡ</h2>
-      <form method="POST" enctype="multipart/form-data">
-        <label>Product Name / የዕቃ ስም</label>
-        <input name="name" required>
 
-        <label>Category / የዕቃ አይነት</label>
-        <select name="category" required>
-          {% for c in categories %}
-            <option>{{ c }}</option>
-          {% endfor %}
-        </select>
+    <div class="card add-product-card">
 
-        <label>Unit / መለኪያ</label>
-        <select name="unit" required>
-          {% for u in units %}
-            <option value="{{ u }}">{{ u }}</option>
-          {% endfor %}
-        </select>
+        <h2>Add Product / ዕቃ ያስገቡ</h2>
 
-        <label>Selling Type / የሽያጭ አይነት</label>
-        <select name="sale_type" required>
-          {% for t in sale_types %}
-            <option value="{{ t }}">{{ t }}</option>
-          {% endfor %}
-        </select>
+        <p class="muted">
+            Enter your product information below.
+            / የዕቃዎን መረጃ ከታች ያስገቡ።
+        </p>
 
-        <label>Available Stock / ያለ ክምችት ብዛት</label>
-        <input type="number" name="stock_quantity" min="0.01"
-               step="0.01" value="1" required>
+        <form method="POST" enctype="multipart/form-data">
 
-        <label>Description / መግለጫ</label>
-        <textarea name="description" rows="4"></textarea>
+            <table class="form-table">
 
-        <label>Price (ETB) / ዋጋ</label>
-        <input type="number" name="price" min="0.01"
-               step="0.01" required>
+                <tbody>
 
-        <label>Location / አካባቢ</label>
-        <input name="location" placeholder="Addis Ababa, Bole..." required>
+                    <tr>
+                        <td class="field-label">
+                            Product Name / የዕቃ ስም
+                        </td>
+                        <td colspan="3">
+                            <input
+                                type="text"
+                                name="name"
+                                placeholder="Enter product name"
+                                required>
+                        </td>
+                    </tr>
 
-        <label>Product Photo / የዕቃ ፎቶ</label>
-        <input type="file" name="image" accept="image/*">
+                    <tr>
+                        <td class="field-label">
+                            Category / የዕቃ አይነት
+                        </td>
+                        <td>
+                            <select name="category" required>
+                                <option value="">Select Category</option>
+                                {% for c in categories %}
+                                <option value="{{ c }}">{{ c }}</option>
+                                {% endfor %}
+                            </select>
+                        </td>
 
-        <button type="submit">Publish Product / ዕቃውን አስገባ</button>
-      </form>
+                        <td class="field-label">
+                            Unit / መለኪያ
+                        </td>
+                        <td>
+                            <select name="unit" required>
+                                {% for u in units %}
+                                <option value="{{ u }}"
+                                    {% if u == "Piece" %}selected{% endif %}>
+                                    {{ u }}
+                                </option>
+                                {% endfor %}
+                            </select>
+                        </td>
+                    </tr>
+
+                    <tr>
+                        <td class="field-label">
+                            Selling Type / የሽያጭ አይነት
+                        </td>
+                        <td>
+                            <select name="sale_type" required>
+                                {% for t in sale_types %}
+                                <option value="{{ t }}">{{ t }}</option>
+                                {% endfor %}
+                            </select>
+                        </td>
+
+                        <td class="field-label">
+                            Stock Quantity / የእቃ ብዛት
+                        </td>
+                        <td>
+                            <input
+                                type="number"
+                                name="stock_quantity"
+                                min="0.01"
+                                step="0.01"
+                                value="1"
+                                required>
+                        </td>
+                    </tr>
+
+                    <tr>
+                        <td class="field-label">
+                            Price (ETB) / ዋጋ
+                        </td>
+                        <td>
+                            <input
+                                type="number"
+                                name="price"
+                                min="0.01"
+                                step="0.01"
+                                placeholder="Enter price in ETB"
+                                required>
+                        </td>
+
+                        <td class="field-label">
+                            Location / አካባቢ
+                        </td>
+                        <td>
+                            <input
+                                type="text"
+                                name="location"
+                                placeholder="Addis Ababa, Bole..."
+                                required>
+                        </td>
+                    </tr>
+
+                    <tr>
+                        <td class="field-label">
+                            Description / መግለጫ
+                        </td>
+                        <td colspan="3">
+                            <textarea
+                                name="description"
+                                rows="4"
+                                placeholder="Describe your product..."></textarea>
+                        </td>
+                    </tr>
+
+                    <tr>
+                        <td class="field-label">
+                            Product Photo / የዕቃ ፎቶ
+                        </td>
+                        <td colspan="3">
+
+                            <input
+                                type="file"
+                                name="image"
+                                id="productImage"
+                                accept=".jpg,.jpeg,.png,.webp,image/*">
+
+                            <img
+                                id="imagePreview"
+                                class="image-preview"
+                                alt="Product image preview">
+
+                            <p class="muted">
+                                JPG, PNG or WEBP. Maximum 5 MB.
+                            </p>
+
+                        </td>
+                    </tr>
+
+                </tbody>
+
+            </table>
+
+            <button type="submit" class="publish-btn">
+                Publish Product / ዕቃውን አስገባ
+            </button>
+
+        </form>
+
     </div>
-    """, categories=PRODUCT_CATEGORIES,
-         units=PRODUCT_UNITS, sale_types=SALE_TYPES)
+
+    <script>
+    const productImage = document.getElementById("productImage");
+    const imagePreview = document.getElementById("imagePreview");
+
+    productImage.addEventListener("change", function() {
+
+        const file = this.files[0];
+
+        if (!file) {
+            imagePreview.style.display = "none";
+            imagePreview.removeAttribute("src");
+            return;
+        }
+
+        if (file.size > 5 * 1024 * 1024) {
+            alert("Image must be maximum 5 MB.");
+            this.value = "";
+            imagePreview.style.display = "none";
+            return;
+        }
+
+        imagePreview.src = URL.createObjectURL(file);
+        imagePreview.style.display = "block";
+    });
+    </script>
+
+    """,
+    categories=PRODUCT_CATEGORIES,
+    units=PRODUCT_UNITS,
+    sale_types=SALE_TYPES)
+
 
 
 # ---------------- PRODUCT DETAILS ----------------
