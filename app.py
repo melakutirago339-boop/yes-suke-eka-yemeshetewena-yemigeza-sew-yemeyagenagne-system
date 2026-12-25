@@ -43,23 +43,11 @@ def get_db():
     return conn
 
 
+
 def init_db():
     with get_db() as db:
-                db.execute("""
-            CREATE TABLE IF NOT EXISTS orders (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                product_id INTEGER NOT NULL,
-                buyer_id INTEGER NOT NULL,
-                seller_id INTEGER NOT NULL,
-                quantity REAL DEFAULT 1,
-                message TEXT,
-                status TEXT DEFAULT 'Pending',
-                unit_price REAL DEFAULT 0,
-                stock_returned INTEGER DEFAULT 0,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(product_id) REFERENCES products(id)
-            )
-        """)
+
+        # Create users table
         db.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,6 +59,7 @@ def init_db():
             )
         """)
 
+        # Create products table
         db.execute("""
             CREATE TABLE IF NOT EXISTS products (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -87,11 +76,13 @@ def init_db():
             )
         """)
 
-        # Add new marketplace fields to existing databases without deleting products.
+        # Add new product columns safely
         existing_columns = {
-            row["name"] for row in db.execute("PRAGMA table_info(products)").fetchall()
+            row["name"]
+            for row in db.execute("PRAGMA table_info(products)").fetchall()
         }
-                product_columns = [
+
+        product_columns = [
             ("unit", "TEXT DEFAULT 'Piece'"),
             ("sale_type", "TEXT DEFAULT 'Retail / ችርቻሮ'"),
             ("stock_quantity", "REAL DEFAULT 1"),
@@ -106,6 +97,24 @@ def init_db():
                     f"ALTER TABLE products ADD COLUMN {column_name} {definition}"
                 )
 
+        # Create orders table
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id INTEGER NOT NULL,
+                buyer_id INTEGER NOT NULL,
+                seller_id INTEGER NOT NULL,
+                quantity REAL DEFAULT 1,
+                message TEXT,
+                status TEXT DEFAULT 'Pending',
+                unit_price REAL DEFAULT 0,
+                stock_returned INTEGER DEFAULT 0,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(product_id) REFERENCES products(id)
+            )
+        """)
+
+        # Safely update existing orders table
         order_columns = {
             row["name"]
             for row in db.execute("PRAGMA table_info(orders)").fetchall()
@@ -120,19 +129,6 @@ def init_db():
             db.execute(
                 "ALTER TABLE orders ADD COLUMN stock_returned INTEGER DEFAULT 0"
             )
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS orders (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                product_id INTEGER NOT NULL,
-                buyer_id INTEGER NOT NULL,
-                seller_id INTEGER NOT NULL,
-                quantity INTEGER DEFAULT 1,
-                message TEXT,
-                status TEXT DEFAULT 'Pending',
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(product_id) REFERENCES products(id)
-            )
-        """)
 
 
 init_db()
