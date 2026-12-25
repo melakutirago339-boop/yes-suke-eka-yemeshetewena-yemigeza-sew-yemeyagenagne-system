@@ -1,0 +1,679 @@
+
+import os
+import sqlite3
+import uuid
+from functools import wraps
+from datetime import datetime
+
+from flask import (
+    Flask, request, redirect, url_for,
+    session, flash, render_template_string
+)
+from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.utils import secure_filename
+
+app = Flask(__name__)
+
+app.secret_key = os.environ.get("SECRET_KEY", "change-this-secret-key")
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, "marketplace.db")
+UPLOAD_FOLDER = os.path.join(BASE_DIR, "static", "uploads")
+
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
+
+ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
+
+
+# ---------------- DATABASE ----------------
+
+def get_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db():
+    with get_db() as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT UNIQUE NOT NULL,
+                phone TEXT NOT NULL,
+                password TEXT NOT NULL,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS products (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                category TEXT NOT NULL,
+                description TEXT,
+                price REAL NOT NULL,
+                location TEXT NOT NULL,
+                image TEXT,
+                status TEXT DEFAULT 'Available',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(user_id) REFERENCES users(id)
+            )
+        """)
+
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id INTEGER NOT NULL,
+                buyer_id INTEGER NOT NULL,
+                seller_id INTEGER NOT NULL,
+                quantity INTEGER DEFAULT 1,
+                message TEXT,
+                status TEXT DEFAULT 'Pending',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(product_id) REFERENCES products(id)
+            )
+        """)
+
+
+init_db()
+
+
+# ---------------- HELPERS ----------------
+
+def login_required(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        if not session.get("user_id"):
+            flash("Please login first / እባክዎ Login ያድርጉ።")
+            return redirect(url_for("login"))
+        return func(*args, **kwargs)
+    return wrapper
+
+
+def allowed_file(filename):
+    return (
+        "." in filename
+        and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
+    )
+
+
+STYLE = """
+<style>
+* {box-sizing:border-box}
+body {
+    margin:0;
+    font-family:Arial,sans-serif;
+    background:#f3f6fa;
+    color:#203047;
+}
+nav {
+    background:#102b46;
+    color:white;
+    padding:17px;
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    flex-wrap:wrap;
+    gap:12px;
+}
+nav a {color:white;text-decoration:none;margin:5px}
+.logo {font-size:21px;font-weight:bold;color:#42d6a4}
+.container {max-width:1100px;margin:25px auto;padding:15px}
+.card {
+    background:white;
+    border-radius:12px;
+    padding:18px;
+    margin-bottom:18px;
+    box-shadow:0 3px 12px #0000000c;
+}
+.grid {
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+    gap:18px;
+}
+.product img {
+    width:100%;
+    height:190px;
+    object-fit:cover;
+    border-radius:8px;
+}
+input,select,textarea {
+    width:100%;
+    padding:12px;
+    margin:8px 0 15px;
+    border:1px solid #ccd5df;
+    border-radius:7px;
+}
+button,.btn {
+    background:#087f65;
+    color:white;
+    padding:11px 17px;
+    border:0;
+    border-radius:7px;
+    text-decoration:none;
+    display:inline-block;
+    cursor:pointer;
+}
+.price {color:#087f65;font-weight:bold;font-size:20px}
+.muted {color:#718096}
+.flash {background:#e4f7ed;padding:12px;border-radius:8px;margin-bottom:12px}
+footer {text-align:center;padding:25px;color:#718096}
+a {color:#087f65}
+</style>
+"""
+
+
+def page(title, template, **data):
+    body = render_template_string(template, **data)
+    return render_template_string("""
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="UTF-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>{{ title }} - FAST EXCHANGE ADDIS</title>
+    </head>
+    <body>
+      {{ style|safe }}
+      <nav>
+        <a class="logo" href="/">FAST EXCHANGE ADDIS</a>
+        <div>
+          <a href="/">Home / መነሻ</a>
+          {% if user %}
+            <a href="/add-product">Sell / ሽጥ</a>
+            <a href="/my-orders">My Orders</a>
+            <a href="/seller-orders">Seller Orders</a>
+            <a href="/logout">Logout</a>
+          {% else %}
+            <a href="/login">Login</a>
+            <a href="/register">Register</a>
+          {% endif %}
+        </div>
+      </nav>
+      <main class="container">
+        {% with messages = get_flashed_messages() %}
+          {% for message in messages %}
+            <div class="flash">{{ message }}</div>
+          {% endfor %}
+        {% endwith %}
+        {{ body|safe }}
+      </main>
+      <footer>FAST EXCHANGE ADDIS | Buy • Sell • Exchange
+      <br>© 2026</footer>
+    </body>
+    </html>
+    """, title=title, body=body, style=STYLE,
+       user=session.get("user_id"))
+
+
+# ---------------- HOME ----------------
+
+@app.route("/")
+def home():
+    search = request.args.get("search", "").strip()
+    category = request.args.get("category", "").strip()
+
+    sql = """
+        SELECT products.*, users.name AS seller_name,
+               users.phone AS seller_phone
+        FROM products
+        JOIN users ON products.user_id = users.id
+        WHERE products.status = 'Available'
+    """
+    params = []
+
+    if search:
+        sql += " AND (products.name LIKE ? OR products.description LIKE ?)"
+        params.extend([f"%{search}%", f"%{search}%"])
+
+    if category:
+        sql += " AND products.category = ?"
+        params.append(category)
+
+    sql += " ORDER BY products.id DESC"
+
+    with get_db() as db:
+        products = db.execute(sql, params).fetchall()
+
+    return page("Home", """
+    <div class="card">
+      <h1>FAST EXCHANGE ADDIS</h1>
+      <h3>Buy and Sell Anything in Addis Ababa</h3>
+      <h3>በቀላሉ ይግዙ፤ ይሽጡ፤ ይለዋወጡ!</h3>
+      <p>Find products from sellers around Ethiopia.</p>
+      <a class="btn" href="/add-product">Sell Your Product / ዕቃዎን ይሽጡ</a>
+    </div>
+
+    <div class="card">
+      <form method="GET">
+        <input name="search" placeholder="Search products / ዕቃ ይፈልጉ"
+               value="{{ request.args.get('search','') }}">
+        <select name="category">
+          <option value="">All Categories / ሁሉም</option>
+          {% for c in categories %}
+            <option value="{{ c }}">{{ c }}</option>
+          {% endfor %}
+        </select>
+        <button>Search / ፈልግ</button>
+      </form>
+    </div>
+
+    <h2>Latest Products / አዳዲስ ዕቃዎች</h2>
+    <div class="grid">
+      {% for p in products %}
+        <div class="card product">
+          {% if p.image %}
+            <img src="{{ url_for('static',filename='uploads/'+p.image) }}">
+          {% endif %}
+          <h3>{{ p.name }}</h3>
+          <p class="price">{{ "{:,.2f}".format(p.price) }} ETB</p>
+          <p>{{ p.category }}</p>
+          <p class="muted">{{ p.location }}</p>
+          <a class="btn" href="/product/{{ p.id }}">View Details</a>
+        </div>
+      {% else %}
+        <p>No products found. / እስካሁን ዕቃ አልተገኘም።</p>
+      {% endfor %}
+    </div>
+    """, products=products,
+    categories=[
+        "Electronics", "Phones", "Computers", "Cars",
+        "Houses", "Clothing", "Furniture",
+        "Shoes", "Land", "Other"
+    ])
+
+
+# ---------------- REGISTER ----------------
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        email = request.form.get("email", "").strip().lower()
+        phone = request.form.get("phone", "").strip()
+        password = request.form.get("password", "")
+
+        if not all([name, email, phone, password]):
+            flash("Please complete all fields.")
+        elif len(password) < 8:
+            flash("Password must be at least 8 characters.")
+        else:
+            try:
+                with get_db() as db:
+                    db.execute("""
+                        INSERT INTO users(name,email,phone,password)
+                        VALUES(?,?,?,?)
+                    """, (
+                        name, email, phone,
+                        generate_password_hash(password)
+                    ))
+                flash("Registration successful. Please login.")
+                return redirect(url_for("login"))
+            except sqlite3.IntegrityError:
+                flash("This email is already registered.")
+
+    return page("Register", """
+    <div class="card">
+      <h2>Create Account / መለያ ይፍጠሩ</h2>
+      <form method="POST">
+        <label>Full Name / ሙሉ ስም</label>
+        <input name="name" required>
+        <label>Email</label>
+        <input type="email" name="email" required>
+        <label>Phone Number / ስልክ ቁጥር</label>
+        <input name="phone" required>
+        <label>Password / የይለፍ ቃል</label>
+        <input type="password" name="password" minlength="8" required>
+        <button type="submit">Register / ተመዝገብ</button>
+      </form>
+      <p>Already registered? <a href="/login">Login</a></p>
+    </div>
+    """)
+
+
+# ---------------- LOGIN ----------------
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+
+        with get_db() as db:
+            user = db.execute(
+                "SELECT * FROM users WHERE email=?", (email,)
+            ).fetchone()
+
+        if user and check_password_hash(user["password"], password):
+            session.clear()
+            session["user_id"] = user["id"]
+            session["user_name"] = user["name"]
+            return redirect(url_for("home"))
+
+        flash("Incorrect email or password.")
+
+    return page("Login", """
+    <div class="card">
+      <h2>Login / ግባ</h2>
+      <form method="POST">
+        <label>Email</label>
+        <input type="email" name="email" required>
+        <label>Password</label>
+        <input type="password" name="password" required>
+        <button>Login / ግባ</button>
+      </form>
+      <p>New user? <a href="/register">Create Account</a></p>
+    </div>
+    """)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("home"))
+
+
+# ---------------- ADD PRODUCT ----------------
+
+@app.route("/add-product", methods=["GET", "POST"])
+@login_required
+def add_product():
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        category = request.form.get("category", "")
+        description = request.form.get("description", "").strip()
+        location = request.form.get("location", "").strip()
+
+        try:
+            price = float(request.form.get("price", ""))
+            if price <= 0:
+                raise ValueError()
+        except ValueError:
+            flash("Enter a valid price.")
+            return redirect(url_for("add_product"))
+
+        file = request.files.get("image")
+        filename = None
+
+        if file and file.filename:
+            if not allowed_file(file.filename):
+                flash("Only JPG, PNG and WEBP images are allowed.")
+                return redirect(url_for("add_product"))
+
+            safe_name = secure_filename(file.filename)
+            filename = str(uuid.uuid4()) + "_" + safe_name
+            file.save(os.path.join(UPLOAD_FOLDER, filename))
+
+        if not name or not category or not location:
+            flash("Complete all required fields.")
+            return redirect(url_for("add_product"))
+
+        with get_db() as db:
+            db.execute("""
+                INSERT INTO products
+                (user_id,name,category,description,price,location,image)
+                VALUES(?,?,?,?,?,?,?)
+            """, (
+                session["user_id"], name, category,
+                description, price, location, filename
+            ))
+
+        flash("Product added successfully!")
+        return redirect(url_for("home"))
+
+    return page("Add Product", """
+    <div class="card">
+      <h2>Add Product / ዕቃ ያስገቡ</h2>
+      <form method="POST" enctype="multipart/form-data">
+        <label>Product Name / የዕቃ ስም</label>
+        <input name="name" required>
+
+        <label>Category / የዕቃ አይነት</label>
+        <select name="category" required>
+          {% for c in categories %}
+            <option>{{ c }}</option>
+          {% endfor %}
+        </select>
+
+        <label>Description / መግለጫ</label>
+        <textarea name="description" rows="4"></textarea>
+
+        <label>Price (ETB) / ዋጋ</label>
+        <input type="number" name="price" min="0.01"
+               step="0.01" required>
+
+        <label>Location / አካባቢ</label>
+        <input name="location" placeholder="Addis Ababa, Bole..." required>
+
+        <label>Product Photo / የዕቃ ፎቶ</label>
+        <input type="file" name="image" accept="image/*">
+
+        <button type="submit">Publish Product / ዕቃውን አስገባ</button>
+      </form>
+    </div>
+    """, categories=[
+        "Electronics", "Phones", "Computers", "Cars",
+        "Houses", "Clothing", "Furniture",
+        "Shoes", "Land", "Other"
+    ])
+
+
+# ---------------- PRODUCT DETAILS ----------------
+
+@app.route("/product/<int:product_id>")
+def product_detail(product_id):
+    with get_db() as db:
+        p = db.execute("""
+            SELECT products.*, users.name AS seller_name,
+                   users.phone AS seller_phone
+            FROM products JOIN users ON products.user_id=users.id
+            WHERE products.id=?
+        """, (product_id,)).fetchone()
+
+    if not p:
+        return "Product not found", 404
+
+    if p["status"] != "Available":
+        return "This product is no longer available.", 404
+
+    return page("Product Details", """
+    <div class="card">
+      {% if p.image %}
+        <img style="width:100%;max-height:400px;object-fit:contain"
+             src="{{ url_for('static',filename='uploads/'+p.image) }}">
+      {% endif %}
+      <h1>{{ p.name }}</h1>
+      <p class="price">{{ "{:,.2f}".format(p.price) }} ETB</p>
+      <p><b>Category:</b> {{ p.category }}</p>
+      <p><b>Description:</b> {{ p.description }}</p>
+      <p><b>Location:</b> {{ p.location }}</p>
+      <hr>
+      <h3>Seller Information / የሻጭ መረጃ</h3>
+      <p>{{ p.seller_name }}</p>
+      <p>{{ p.seller_phone }}</p>
+      <a class="btn" href="tel:{{ p.seller_phone }}">Call Seller</a>
+      <a class="btn"
+         href="https://wa.me/{{ p.seller_phone.lstrip('+') }}">
+         WhatsApp Seller
+      </a>
+      {% if session.get('user_id') and session.get('user_id') != p.user_id %}
+        <p><a class="btn" href="/order/{{ p.id }}">Order Now / አዝዝ</a></p>
+      {% endif %}
+    </div>
+    """, p=p)
+
+
+# ---------------- PLACE ORDER ----------------
+
+@app.route("/order/<int:product_id>", methods=["GET", "POST"])
+@login_required
+def place_order(product_id):
+    with get_db() as db:
+        p = db.execute("""
+            SELECT * FROM products
+            WHERE id=? AND status='Available'
+        """, (product_id,)).fetchone()
+
+    if not p:
+        return "Product unavailable", 404
+
+    if p["user_id"] == session["user_id"]:
+        flash("You cannot order your own product.")
+        return redirect(url_for("home"))
+
+    if request.method == "POST":
+        message = request.form.get("message", "").strip()
+        try:
+            quantity = int(request.form.get("quantity", "1"))
+            if quantity < 1 or quantity > 100:
+                raise ValueError()
+        except ValueError:
+            flash("Enter a valid quantity.")
+            return redirect(url_for("place_order", product_id=product_id))
+
+        with get_db() as db:
+            db.execute("""
+                INSERT INTO orders
+                (product_id,buyer_id,seller_id,quantity,message)
+                VALUES(?,?,?,?,?)
+            """, (
+                product_id, session["user_id"],
+                p["user_id"], quantity, message
+            ))
+
+        flash("Your order has been submitted!")
+        return redirect(url_for("my_orders"))
+
+    return page("Place Order", """
+    <div class="card">
+      <h2>Place Order / ትዕዛዝ ያስገቡ</h2>
+      <h3>{{ p.name }}</h3>
+      <p class="price">{{ "{:,.2f}".format(p.price) }} ETB</p>
+      <form method="POST">
+        <label>Quantity / ብዛት</label>
+        <input type="number" name="quantity" value="1"
+               min="1" max="100" required>
+        <label>Message to Seller / ለሻጩ መልዕክት</label>
+        <textarea name="message"></textarea>
+        <button>Confirm Order / ትዕዛዝ አረጋግጥ</button>
+      </form>
+    </div>
+    """, p=p)
+
+
+# ---------------- BUYER ORDERS ----------------
+
+@app.route("/my-orders")
+@login_required
+def my_orders():
+    with get_db() as db:
+        orders = db.execute("""
+            SELECT orders.*, products.name AS product_name,
+                   products.price, users.name AS seller_name
+            FROM orders
+            JOIN products ON orders.product_id=products.id
+            JOIN users ON orders.seller_id=users.id
+            WHERE orders.buyer_id=?
+            ORDER BY orders.id DESC
+        """, (session["user_id"],)).fetchall()
+
+    return page("My Orders", """
+    <div class="card">
+      <h2>My Orders / የእኔ ትዕዛዞች</h2>
+      {% for o in orders %}
+        <hr>
+        <h3>{{ o.product_name }}</h3>
+        <p>Seller: {{ o.seller_name }}</p>
+        <p>Quantity: {{ o.quantity }}</p>
+        <p>Total: {{ "{:,.2f}".format(o.price * o.quantity) }} ETB</p>
+        <p>Status: <b>{{ o.status }}</b></p>
+      {% else %}
+        <p>No orders yet.</p>
+      {% endfor %}
+    </div>
+    """, orders=orders)
+
+
+# ---------------- SELLER ORDERS ----------------
+
+@app.route("/seller-orders")
+@login_required
+def seller_orders():
+    with get_db() as db:
+        orders = db.execute("""
+            SELECT orders.*, products.name AS product_name,
+                   users.name AS buyer_name, users.phone AS buyer_phone
+            FROM orders
+            JOIN products ON orders.product_id=products.id
+            JOIN users ON orders.buyer_id=users.id
+            WHERE orders.seller_id=?
+            ORDER BY orders.id DESC
+        """, (session["user_id"],)).fetchall()
+
+    return page("Seller Orders", """
+    <div class="card">
+      <h2>Customer Orders / የደንበኞች ትዕዛዝ</h2>
+      {% for o in orders %}
+        <hr>
+        <h3>{{ o.product_name }}</h3>
+        <p>Buyer: {{ o.buyer_name }}</p>
+        <p>Phone: {{ o.buyer_phone }}</p>
+        <p>Quantity: {{ o.quantity }}</p>
+        <p>Message: {{ o.message }}</p>
+        <p>Status: <b>{{ o.status }}</b></p>
+        <form method="POST" action="/update-order/{{ o.id }}">
+          <select name="status">
+            {% for s in ['Pending','Accepted','Completed','Cancelled'] %}
+              <option value="{{ s }}" {% if o.status==s %}selected{% endif %}>
+                {{ s }}
+              </option>
+            {% endfor %}
+          </select>
+          <button>Update Status</button>
+        </form>
+      {% else %}
+        <p>No customer orders yet.</p>
+      {% endfor %}
+    </div>
+    """, orders=orders)
+
+
+@app.route("/update-order/<int:order_id>", methods=["POST"])
+@login_required
+def update_order(order_id):
+    status = request.form.get("status")
+    allowed = ["Pending", "Accepted", "Completed", "Cancelled"]
+
+    if status not in allowed:
+        return "Invalid status", 400
+
+    with get_db() as db:
+        db.execute("""
+            UPDATE orders SET status=?
+            WHERE id=? AND seller_id=?
+        """, (status, order_id, session["user_id"]))
+
+    flash("Order status updated.")
+    return redirect(url_for("seller_orders"))
+
+
+# ---------------- ERROR HANDLERS ----------------
+
+@app.errorhandler(413)
+def file_too_large(error):
+    return "Image is too large. Maximum size is 5 MB.", 413
+
+
+@app.route("/health")
+def health():
+    return {"status": "ok", "app": "FAST EXCHANGE ADDIS"}
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)),
+            debug=False)
