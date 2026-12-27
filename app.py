@@ -1,4 +1,3 @@
-
 import os
 import sqlite3
 import uuid
@@ -129,6 +128,64 @@ def init_db():
             db.execute(
                 "ALTER TABLE orders ADD COLUMN stock_returned INTEGER DEFAULT 0"
             )
+
+        # Add order tracking and customer snapshot fields safely.
+        order_columns = {
+            row["name"]
+            for row in db.execute("PRAGMA table_info(orders)").fetchall()
+        }
+        extra_order_columns = [
+            ("order_number", "TEXT"),
+            ("buyer_name", "TEXT"),
+            ("buyer_phone", "TEXT"),
+            ("total_amount", "REAL DEFAULT 0"),
+        ]
+        for column_name, definition in extra_order_columns:
+            if column_name not in order_columns:
+                db.execute(
+                    f"ALTER TABLE orders ADD COLUMN {column_name} {definition}"
+                )
+
+        # Backfill older orders without changing their existing IDs or statuses.
+        old_orders = db.execute("""
+            SELECT orders.id, users.name, users.phone,
+                   orders.quantity, orders.unit_price, products.price
+            FROM orders
+            JOIN users ON users.id = orders.buyer_id
+            JOIN products ON products.id = orders.product_id
+            WHERE orders.order_number IS NULL
+               OR orders.buyer_name IS NULL
+               OR orders.buyer_phone IS NULL
+               OR orders.total_amount IS NULL
+               OR orders.total_amount = 0
+        """).fetchall()
+        for old_order in old_orders:
+            order_id = old_order["id"]
+            unit_price = old_order["unit_price"] or old_order["price"] or 0
+            db.execute("""
+                UPDATE orders
+                SET order_number = COALESCE(order_number, ?),
+                    buyer_name = COALESCE(buyer_name, ?),
+                    buyer_phone = COALESCE(buyer_phone, ?),
+                    total_amount = CASE
+                        WHEN total_amount IS NULL OR total_amount = 0
+                        THEN ? * ?
+                        ELSE total_amount
+                    END
+                WHERE id = ?
+            """, (
+                f"ORD-{order_id:06d}",
+                old_order["name"],
+                old_order["phone"],
+                unit_price,
+                old_order["quantity"] or 0,
+                order_id
+            ))
+
+        db.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_order_number
+            ON orders(order_number)
+        """)
 
 
 init_db()
@@ -912,24 +969,39 @@ def place_order(product_id):
                 flash("Not enough stock available.")
                 return redirect(url_for("home"))
 
-            db.execute("""
+            buyer = db.execute(
+                "SELECT name, phone FROM users WHERE id = ?",
+                (session["user_id"],)
+            ).fetchone()
+
+            order_cursor = db.execute("""
                 INSERT INTO orders
                 (
                     product_id, buyer_id, seller_id,
-                    quantity, message, unit_price
+                    quantity, message, unit_price,
+                    buyer_name, buyer_phone, total_amount
                 )
-                VALUES (?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 product_id,
                 session["user_id"],
                 p["user_id"],
                 quantity,
                 message,
-                unit_price
+                unit_price,
+                buyer["name"],
+                buyer["phone"],
+                total_price
             ))
+            order_id = order_cursor.lastrowid
+            order_number = f"ORD-{order_id:06d}"
+            db.execute(
+                "UPDATE orders SET order_number = ? WHERE id = ?",
+                (order_number, order_id)
+            )
 
         flash(
-            "Order submitted! Total: "
+            "Order " + order_number + " submitted! Total: "
             + format(total_price, ",.2f")
             + " ETB"
         )
@@ -1049,38 +1121,67 @@ def my_orders():
     return page("My Orders", """
     <div class="card">
       <h2>My Orders / የእኔ ትዕዛዞች</h2>
-
       {% for o in orders %}
         {% set unit_price = o.unit_price if o.unit_price and o.unit_price > 0 else o.product_price %}
-
         <hr>
-
         <h3>{{ o.product_name }}</h3>
-
+        <p><b>Order Number:</b> {{ o.order_number or ("ORD-%06d"|format(o.id)) }}</p>
+        <p><b>Order Date:</b> {{ o.created_at }}</p>
         <p>Seller: {{ o.seller_name }}</p>
-
-        <p>
-          Quantity: {{ o.quantity }} {{ o.unit or "Piece" }}
-        </p>
-
-        <p>
-          Unit Price:
-          {{ "{:,.2f}".format(unit_price) }} ETB
-        </p>
-
-        <p>
-          Order Total:
-          {{ "{:,.2f}".format(unit_price * o.quantity) }} ETB
-        </p>
-
+        <p>Quantity: {{ o.quantity }} {{ o.unit or "Piece" }}</p>
+        <p>Unit Price: {{ "{:,.2f}".format(unit_price) }} ETB</p>
+        <p><b>Order Total: {{ "{:,.2f}".format(o.total_amount if o.total_amount and o.total_amount > 0 else unit_price * o.quantity) }} ETB</b></p>
         <p>Status: <b>{{ o.status }}</b></p>
-
+        {% if o.status == 'Pending' %}
+          <form method="POST" action="/cancel-order/{{ o.id }}"
+                onsubmit="return confirm('Cancel this order?');">
+            <button type="submit" style="background:#b42318">Cancel Order</button>
+          </form>
+        {% endif %}
       {% else %}
         <p>No orders yet.</p>
       {% endfor %}
     </div>
     """, orders=orders)
-    
+
+
+@app.route("/cancel-order/<int:order_id>", methods=["POST"])
+@login_required
+def cancel_order(order_id):
+    with get_db() as db:
+        order = db.execute("""
+            SELECT id, product_id, quantity, status, stock_returned
+            FROM orders
+            WHERE id = ? AND buyer_id = ?
+        """, (order_id, session["user_id"])).fetchone()
+
+        if not order:
+            flash("Order not found.")
+            return redirect(url_for("my_orders"))
+
+        if order["status"] != "Pending":
+            flash("Only Pending orders can be cancelled by the customer.")
+            return redirect(url_for("my_orders"))
+
+        db.execute(
+            "UPDATE orders SET status='Cancelled' WHERE id=? AND buyer_id=?",
+            (order_id, session["user_id"])
+        )
+        if not order["stock_returned"]:
+            db.execute("""
+                UPDATE products
+                SET stock_quantity = COALESCE(stock_quantity, 0) + ?
+                WHERE id = ?
+            """, (order["quantity"], order["product_id"]))
+            db.execute(
+                "UPDATE orders SET stock_returned=1 WHERE id=?",
+                (order_id,)
+            )
+
+    flash("Order cancelled and stock returned.")
+    return redirect(url_for("my_orders"))
+
+
 # ---------------- SELLER ORDERS ----------------
 
 @app.route("/seller-orders")
@@ -1093,8 +1194,8 @@ def seller_orders():
                    products.name AS product_name,
                    products.price AS product_price,
                    products.unit,
-                   users.name AS buyer_name,
-                   users.phone AS buyer_phone
+                   COALESCE(orders.buyer_name, users.name) AS buyer_name,
+                   COALESCE(orders.buyer_phone, users.phone) AS buyer_phone
             FROM orders
             JOIN products ON orders.product_id = products.id
             JOIN users ON orders.buyer_id = users.id
@@ -1105,53 +1206,48 @@ def seller_orders():
     return page("Seller Orders", """
     <div class="card">
       <h2>Customer Orders / የደንበኞች ትዕዛዝ</h2>
-
       {% for o in orders %}
-
         {% set unit_price = o.unit_price if o.unit_price and o.unit_price > 0 else o.product_price %}
-
         <hr>
-
         <h3>{{ o.product_name }}</h3>
-
+        <p><b>Order Number:</b> {{ o.order_number or ("ORD-%06d"|format(o.id)) }}</p>
+        <p><b>Order Date:</b> {{ o.created_at }}</p>
         <p>Buyer: {{ o.buyer_name }}</p>
         <p>Phone: {{ o.buyer_phone }}</p>
-
-        <p>
-          Quantity: {{ o.quantity }} {{ o.unit or "Piece" }}
-        </p>
-
-        <p>
-          Unit Price:
-          {{ "{:,.2f}".format(unit_price) }} ETB
-        </p>
-
-        <p>
-          Order Total:
-          {{ "{:,.2f}".format(unit_price * o.quantity) }} ETB
-        </p>
-
-        <p>Message: {{ o.message }}</p>
-
+        <p>Quantity: {{ o.quantity }} {{ o.unit or "Piece" }}</p>
+        <p>Unit Price: {{ "{:,.2f}".format(unit_price) }} ETB</p>
+        <p><b>Order Total: {{ "{:,.2f}".format(o.total_amount if o.total_amount and o.total_amount > 0 else unit_price * o.quantity) }} ETB</b></p>
+        <p>Message: {{ o.message or "No message" }}</p>
         <p>Status: <b>{{ o.status }}</b></p>
 
-        <form method="POST" action="/update-order/{{ o.id }}">
-          <select name="status">
-            {% for s in ['Pending','Accepted','Completed','Cancelled'] %}
-              <option value="{{ s }}"
-                {% if o.status == s %}selected{% endif %}>
-                {{ s }}
-              </option>
-            {% endfor %}
-          </select>
-
-          <button type="submit">Update Status</button>
-        </form>
-
+        {% if o.status == 'Pending' %}
+          <form method="POST" action="/update-order/{{ o.id }}" style="display:inline">
+            <input type="hidden" name="status" value="Accepted">
+            <button type="submit">Accept Order</button>
+          </form>
+          <form method="POST" action="/update-order/{{ o.id }}" style="display:inline">
+            <input type="hidden" name="status" value="Rejected">
+            <button type="submit" style="background:#b42318">Reject Order</button>
+          </form>
+        {% elif o.status == 'Accepted' %}
+          <form method="POST" action="/update-order/{{ o.id }}">
+            <input type="hidden" name="status" value="Processing">
+            <button type="submit">Start Processing</button>
+          </form>
+        {% elif o.status == 'Processing' %}
+          <form method="POST" action="/update-order/{{ o.id }}">
+            <input type="hidden" name="status" value="Shipped">
+            <button type="submit">Mark as Shipped</button>
+          </form>
+        {% elif o.status == 'Shipped' %}
+          <form method="POST" action="/update-order/{{ o.id }}">
+            <input type="hidden" name="status" value="Delivered">
+            <button type="submit">Mark as Delivered</button>
+          </form>
+        {% endif %}
       {% else %}
         <p>No customer orders yet.</p>
       {% endfor %}
-
     </div>
     """, orders=orders)
 
@@ -1159,19 +1255,46 @@ def seller_orders():
 @app.route("/update-order/<int:order_id>", methods=["POST"])
 @login_required
 def update_order(order_id):
-    status = request.form.get("status")
-    allowed = ["Pending", "Accepted", "Completed", "Cancelled"]
-
-    if status not in allowed:
-        return "Invalid status", 400
+    new_status = request.form.get("status", "").strip()
+    transitions = {
+        "Pending": ["Accepted", "Rejected"],
+        "Accepted": ["Processing"],
+        "Processing": ["Shipped"],
+        "Shipped": ["Delivered"],
+    }
 
     with get_db() as db:
-        db.execute("""
-            UPDATE orders SET status=?
-            WHERE id=? AND seller_id=?
-        """, (status, order_id, session["user_id"]))
+        order = db.execute("""
+            SELECT id, product_id, quantity, status, stock_returned
+            FROM orders
+            WHERE id = ? AND seller_id = ?
+        """, (order_id, session["user_id"])).fetchone()
 
-    flash("Order status updated.")
+        if not order:
+            flash("Order not found or you are not allowed to update it.")
+            return redirect(url_for("seller_orders"))
+
+        if new_status not in transitions.get(order["status"], []):
+            flash("This order status change is not allowed.")
+            return redirect(url_for("seller_orders"))
+
+        db.execute("""
+            UPDATE orders SET status = ?
+            WHERE id = ? AND seller_id = ?
+        """, (new_status, order_id, session["user_id"]))
+
+        if new_status == "Rejected" and not order["stock_returned"]:
+            db.execute("""
+                UPDATE products
+                SET stock_quantity = COALESCE(stock_quantity, 0) + ?
+                WHERE id = ?
+            """, (order["quantity"], order["product_id"]))
+            db.execute(
+                "UPDATE orders SET stock_returned=1 WHERE id=?",
+                (order_id,)
+            )
+
+    flash("Order status updated to " + new_status + ".")
     return redirect(url_for("seller_orders"))
 
 
