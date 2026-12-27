@@ -210,123 +210,247 @@ def allowed_file(filename):
     )
 
 
+
 STYLE = """
 <style>
-* {box-sizing:border-box}
-body {
-    margin:0;
-    font-family:Arial,sans-serif;
-    background:#f3f6fa;
-    color:#203047;
+* {
+    box-sizing: border-box;
 }
-nav {
-    background:#102b46;
-    color:white;
-    padding:17px;
-    display:flex;
-    justify-content:space-between;
-    align-items:center;
-    flex-wrap:wrap;
-    gap:12px;
-}
-nav a {color:white;text-decoration:none;margin:5px}
-.logo {font-size:21px;font-weight:bold;color:#42d6a4}
-.container {max-width:1100px;margin:25px auto;padding:15px}
-.card {
-    background:white;
-    border-radius:12px;
-    padding:18px;
-    margin-bottom:18px;
-    box-shadow:0 3px 12px #0000000c;
-}
-.grid {
-    display:grid;
-    grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
-    gap:18px;
-}
-.product img {
-    width:100%;
-    height:190px;
-    object-fit:cover;
-    border-radius:8px;
-}
-input,select,textarea {
-    width:100%;
-    padding:12px;
-    margin:8px 0 15px;
-    border:1px solid #ccd5df;
-    border-radius:7px;
-}
-button,.btn {
-    background:#087f65;
-    color:white;
-    padding:11px 17px;
-    border:0;
-    border-radius:7px;
-    text-decoration:none;
-    display:inline-block;
-    cursor:pointer;
-}
-.price {color:#087f65;font-weight:bold;font-size:20px}
-.muted {color:#718096}
-.flash {background:#e4f7ed;padding:12px;border-radius:8px;margin-bottom:12px}
-footer {text-align:center;padding:25px;color:#718096}
-a {color:#087f65}
 
-/* Professional Add Product Form */
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #e8edf3;
+    color: #203047;
+}
+
+/* Navigation */
+nav {
+    background: #17365d;
+    color: white;
+    padding: 16px 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    border-bottom: 4px solid #70ad47;
+}
+
+nav a {
+    color: white;
+    text-decoration: none;
+    margin: 5px;
+}
+
+nav a:hover {
+    text-decoration: underline;
+}
+
+.logo {
+    font-size: 21px;
+    font-weight: bold;
+    color: #70e0b0;
+}
+
+/* Main worksheet */
+.container {
+    max-width: 1450px;
+    margin: 20px auto;
+    padding: 12px;
+}
+
+.card {
+    background: white;
+    border: 1px solid #b8c5d1;
+    border-radius: 2px;
+    padding: 18px;
+    margin-bottom: 18px;
+    box-shadow: 0 1px 3px #00000012;
+}
+
+h1, h2, h3 {
+    color: #17365d;
+}
+
+h2 {
+    border-bottom: 2px solid #70ad47;
+    padding-bottom: 10px;
+}
+
+/* Excel-like tables on every page */
+table {
+    width: 100%;
+    border-collapse: collapse;
+    background: white;
+    font-size: 14px;
+}
+
+th {
+    background: #d9eaf7;
+    color: #17365d;
+    font-weight: bold;
+    text-align: left;
+    padding: 12px;
+    border: 1px solid #a6b9c9;
+    white-space: nowrap;
+}
+
+td {
+    padding: 11px;
+    border: 1px solid #c7d2dc;
+    vertical-align: middle;
+}
+
+tbody tr:nth-child(even) {
+    background: #f2f7fb;
+}
+
+tbody tr:hover {
+    background: #e2f0d9;
+}
+
+tfoot td {
+    background: #e2f0d9;
+    font-weight: bold;
+    border: 1px solid #a6b9c9;
+}
+
+/* Form worksheet appearance */
+label {
+    display: block;
+    font-weight: bold;
+    color: #17365d;
+    margin: 12px 0 5px;
+}
+
+input, select, textarea {
+    width: 100%;
+    min-height: 43px;
+    padding: 10px;
+    margin: 4px 0 12px;
+    border: 1px solid #aabaca;
+    border-radius: 2px;
+    background: #ffffff;
+    font-size: 15px;
+    color: #203047;
+}
+
+input:focus, select:focus, textarea:focus {
+    outline: 2px solid #70ad47;
+    border-color: #70ad47;
+}
+
+textarea {
+    min-height: 100px;
+}
+
+/* Buttons */
+button, .btn {
+    background: #217346;
+    color: white;
+    padding: 11px 17px;
+    border: 1px solid #185c37;
+    border-radius: 2px;
+    text-decoration: none;
+    display: inline-block;
+    cursor: pointer;
+    font-weight: bold;
+}
+
+button:hover, .btn:hover {
+    background: #185c37;
+}
+
+.price {
+    color: #217346;
+    font-weight: bold;
+    font-size: 19px;
+}
+
+.muted {
+    color: #718096;
+}
+
+.flash {
+    background: #e2f0d9;
+    border: 1px solid #70ad47;
+    padding: 12px;
+    margin-bottom: 12px;
+    border-radius: 2px;
+}
+
+/* Product cards: spreadsheet-style cells */
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 0;
+    border-top: 1px solid #aabaca;
+    border-left: 1px solid #aabaca;
+}
+
+.grid .card {
+    margin: 0;
+    border-radius: 0;
+    border: none;
+    border-right: 1px solid #aabaca;
+    border-bottom: 1px solid #aabaca;
+    box-shadow: none;
+}
+
+.product img {
+    width: 100%;
+    height: 190px;
+    object-fit: contain;
+    background: #f2f5f8;
+    border: 1px solid #d5dfe8;
+}
+
+/* Add Product page */
 .add-product-card {
-    max-width: 1150px;
-    margin: 25px auto;
-    padding: 30px;
+    max-width: 1200px;
+    margin: 20px auto;
+    padding: 22px;
+    border: 1px solid #aabaca;
+    border-radius: 2px;
 }
 
 .add-product-card h2 {
-    color: #102b46;
-    font-size: 27px;
-    margin-bottom: 8px;
+    font-size: 25px;
+    margin-bottom: 15px;
 }
 
 .form-table {
     width: 100%;
     border-collapse: collapse;
-    margin-top: 22px;
+    margin-top: 20px;
 }
 
 .form-table td {
     padding: 12px;
-    border: 1px solid #dce4ec;
-    vertical-align: middle;
+    border: 1px solid #c7d2dc;
 }
 
 .form-table .field-label {
-    background: #f0f5fa;
+    background: #d9eaf7;
     font-weight: bold;
-    width: 16%;
-    color: #203047;
+    width: 22%;
 }
 
 .form-table input,
 .form-table select,
 .form-table textarea {
     width: 100%;
-    min-height: 48px;
-    padding: 12px;
+    min-height: 45px;
     margin: 0;
-    font-size: 16px;
-    border: 1px solid #cbd5e1;
-    border-radius: 7px;
-}
-
-.form-table textarea {
-    min-height: 110px;
+    border-radius: 2px;
 }
 
 .publish-btn {
     width: 100%;
-    min-height: 58px;
-    font-size: 19px;
-    font-weight: bold;
-    margin-top: 22px;
+    min-height: 55px;
+    font-size: 18px;
+    margin-top: 20px;
 }
 
 .image-preview {
@@ -335,13 +459,74 @@ a {color:#087f65}
     max-height: 180px;
     object-fit: contain;
     margin-top: 12px;
-    border-radius: 10px;
-    border: 1px solid #ddd;
+    border: 1px solid #ccc;
 }
 
+/* Search form */
+form:has(input[name="search"]) {
+    display: grid;
+    grid-template-columns: 2fr 1fr auto;
+    gap: 10px;
+    align-items: center;
+}
+
+form:has(input[name="search"]) input,
+form:has(input[name="search"]) select {
+    margin: 0;
+}
+
+/* Order action forms */
+form[onsubmit] {
+    margin-top: 10px;
+}
+
+/* Footer */
+footer {
+    text-align: center;
+    padding: 25px;
+    color: #718096;
+    background: #e0e7ef;
+    border-top: 1px solid #b8c5d1;
+}
+
+/* Links */
+a {
+    color: #217346;
+}
+
+/* Mobile */
 @media (max-width: 700px) {
-    .add-product-card {
-        padding: 14px;
+    .container {
+        padding: 7px;
+    }
+
+    .card {
+        padding: 12px;
+    }
+
+    nav {
+        padding: 12px;
+    }
+
+    nav div {
+        display: flex;
+        flex-wrap: wrap;
+    }
+
+    form:has(input[name="search"]) {
+        grid-template-columns: 1fr;
+    }
+
+    table {
+        min-width: 650px;
+    }
+
+    .card {
+        overflow-x: auto;
+    }
+
+    .grid {
+        grid-template-columns: 1fr;
     }
 
     .form-table,
@@ -353,25 +538,21 @@ a {color:#087f65}
     }
 
     .form-table tr {
-        margin-bottom: 14px;
-        border: 1px solid #dce4ec;
-        border-radius: 8px;
-        overflow: hidden;
+        margin-bottom: 12px;
+        border: 1px solid #c7d2dc;
     }
 
     .form-table td {
         border: none;
-        padding: 9px;
     }
 
     .form-table .field-label {
         width: 100%;
-        padding-bottom: 3px;
     }
 }
-
 </style>
 """
+
 
 
 def page(title, template, **data):
