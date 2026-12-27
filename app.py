@@ -446,6 +446,19 @@ def home():
     with get_db() as db:
         products = db.execute(sql, params).fetchall()
 
+        # Complete available-products price summary (independent of search filters).
+        summary_products = db.execute("""
+            SELECT id, name, unit, price, stock_quantity
+            FROM products
+            WHERE status = 'Available'
+            ORDER BY id ASC
+        """).fetchall()
+
+    total_whole_item_price = sum(
+        (row["price"] or 0) * (row["stock_quantity"] or 0)
+        for row in summary_products
+    )
+
     return page("Home", """
     <div class="card">
       <h1>FAST EXCHANGE ADDIS</h1>
@@ -467,6 +480,43 @@ def home():
         </select>
         <button>Search / ፈልግ</button>
       </form>
+    </div>
+
+    <div class="card">
+      <h2>All Products Price Summary / የሁሉም ዕቃዎች ዋጋ ማጠቃለያ</h2>
+      <p>Each Whole Item Price = Unit Price × Available Stock.</p>
+      <div style="overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;min-width:620px">
+          <thead>
+            <tr style="background:#edf3f8">
+              <th style="padding:10px;text-align:left">No.</th>
+              <th style="padding:10px;text-align:left">Product Name</th>
+              <th style="padding:10px;text-align:right">Stock</th>
+              <th style="padding:10px;text-align:right">Unit Price (ETB)</th>
+              <th style="padding:10px;text-align:right">Whole Item Price (ETB)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in summary_products %}
+              <tr style="border-bottom:1px solid #e3eaf0">
+                <td style="padding:10px">{{ "%03d" % loop.index }}</td>
+                <td style="padding:10px">{{ item.name }}</td>
+                <td style="padding:10px;text-align:right">{{ "{:,.2f}".format(item.stock_quantity or 0) }} {{ item.unit or "Piece" }}</td>
+                <td style="padding:10px;text-align:right">{{ "{:,.2f}".format(item.price or 0) }}</td>
+                <td style="padding:10px;text-align:right">{{ "{:,.2f}".format((item.price or 0) * (item.stock_quantity or 0)) }}</td>
+              </tr>
+            {% else %}
+              <tr><td colspan="5" style="padding:12px;text-align:center">No products available yet.</td></tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr style="background:#e8f7f1;font-weight:bold">
+              <td colspan="4" style="padding:12px;text-align:right">TOTAL PRICE / ጠቅላላ ዋጋ</td>
+              <td style="padding:12px;text-align:right">{{ "{:,.2f}".format(total_whole_item_price) }} ETB</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
     </div>
 
     <h2>Latest Products / አዳዲስ ዕቃዎች</h2>
@@ -501,7 +551,9 @@ def home():
         <p>No products found. / እስካሁን ዕቃ አልተገኘም።</p>
       {% endfor %}
     </div>
-    """, products=products, categories=PRODUCT_CATEGORIES)
+    """, products=products, categories=PRODUCT_CATEGORIES,
+       summary_products=summary_products,
+       total_whole_item_price=total_whole_item_price)
 
 
 # ---------------- REGISTER ----------------
