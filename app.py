@@ -478,8 +478,11 @@ def home():
           {% endif %}
           <h3>{{ p.name }}</h3>
           <p class="price">
-  {{ "{:,.2f}".format(p.price) }} ETB / {{ p.unit or "Piece" }}
-</p>
+            Unit Price: {{ "{:,.2f}".format(p.price) }} ETB / {{ p.unit or "Piece" }}
+          </p>
+          <p><b>Whole Item Price (all stock):</b>
+            {{ "{:,.2f}".format((p.price or 0) * (p.stock_quantity or 0)) }} ETB
+          </p>
 
 {% if p.wholesale_price and p.wholesale_price > 0 %}
   <p>
@@ -837,8 +840,12 @@ def add_product():
                 ? enteredPrice / quantity
                 : enteredPrice;
 
-            pricePreview.textContent =
-                "Retail unit price: " + unitPrice.toFixed(2) + " ETB";
+            const wholeItemPrice = unitPrice * quantity;
+            pricePreview.innerHTML =
+                "<b>Unit Price:</b> " + unitPrice.toFixed(2) + " ETB / unit<br>" +
+                "<b>Whole Item Price (all available stock):</b> " +
+                wholeItemPrice.toFixed(2) + " ETB<br>" +
+                "<b>Total Price:</b> " + wholeItemPrice.toFixed(2) + " ETB";
         } else {
             pricePreview.textContent = "Enter quantity and price.";
         }
@@ -884,7 +891,10 @@ def product_detail(product_id):
              src="{{ url_for('static',filename='uploads/'+p.image) }}">
       {% endif %}
       <h1>{{ p.name }}</h1>
-      <p class="price">{{ "{:,.2f}".format(p.price) }} ETB</p>
+      <p><b>Unit Price:</b> {{ "{:,.2f}".format(p.price) }} ETB / {{ p.unit or "Piece" }}</p>
+      <p class="price"><b>Whole Item Price (all available stock):</b>
+        {{ "{:,.2f}".format((p.price or 0) * (p.stock_quantity or 0)) }} ETB
+      </p>
       <p><b>Category:</b> {{ p.category }}</p>
       <p><b>Unit:</b> {{ p.unit or "Piece" }}</p>
       <p><b>Selling type:</b> {{ p.sale_type or "Retail / ችርቻሮ" }}</p>
@@ -1015,8 +1025,11 @@ def place_order(product_id):
 
       <h3>{{ p.name }}</h3>
 
-      <p>Retail price:
-        <b>{{ "{:,.2f}".format(p.price) }} ETB / {{ p.unit }}</b>
+      <p>Unit Price:
+        <b>{{ "{:,.2f}".format(p.price) }} ETB / {{ p.unit or "Piece" }}</b>
+      </p>
+      <p>Whole Item Price (all available stock):
+        <b>{{ "{:,.2f}".format((p.price or 0) * (p.stock_quantity or 0)) }} ETB</b>
       </p>
 
       {% if p.wholesale_price and p.wholesale_price > 0 %}
@@ -1085,8 +1098,8 @@ def place_order(product_id):
 
         if (quantity > 0) {
             totalDisplay.textContent =
-                "Total: " + (quantity * price).toFixed(2) +
-                " ETB (" + price.toFixed(2) + " ETB / " + unit + ")";
+                "Unit Price: " + price.toFixed(2) + " ETB / " + unit +
+                " | Total Price: " + (quantity * price).toFixed(2) + " ETB";
         } else {
             totalDisplay.textContent = "";
         }
