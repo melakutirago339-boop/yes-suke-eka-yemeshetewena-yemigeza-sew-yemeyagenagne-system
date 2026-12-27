@@ -42,155 +42,196 @@ def get_db():
     return conn
 
 
+def add_column_if_missing(conn, table, column, definition):
+    columns = [
+        row["name"]
+        for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+    ]
+
+    if column not in columns:
+        conn.execute(
+            f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+        )
+
 
 def init_db():
-    with get_db() as db:
+    with get_db() as conn:
 
-        # Create users table
-        db.execute("""
+        # ---------------- USERS ----------------
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                email TEXT UNIQUE NOT NULL,
-                phone TEXT NOT NULL,
+                username TEXT UNIQUE,
+                name TEXT,
+                email TEXT,
+                phone TEXT,
                 password TEXT NOT NULL,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
         """)
 
-        # Create products table
-        db.execute("""
+        add_column_if_missing(conn, "users", "name", "TEXT")
+        add_column_if_missing(conn, "users", "email", "TEXT")
+        add_column_if_missing(conn, "users", "phone", "TEXT")
+
+        # ---------------- PRODUCTS ----------------
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS products (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
+                product_code TEXT,
+                seller_id INTEGER,
+                user_id INTEGER,
                 name TEXT NOT NULL,
-                category TEXT NOT NULL,
+                category TEXT,
                 description TEXT,
-                price REAL NOT NULL,
-                location TEXT NOT NULL,
+                price REAL DEFAULT 0,
+                wholesale_price REAL DEFAULT 0,
+                stock REAL DEFAULT 0,
+                stock_quantity REAL DEFAULT 0,
+                unit TEXT DEFAULT 'Piece',
+                selling_type TEXT DEFAULT 'Retail',
+                sale_type TEXT DEFAULT 'Retail',
+                min_wholesale_qty REAL DEFAULT 1,
+                wholesale_min_quantity REAL DEFAULT 1,
+                pricing_method TEXT DEFAULT 'Unit',
+                status TEXT DEFAULT 'Active',
                 image TEXT,
-                status TEXT DEFAULT 'Available',
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(user_id) REFERENCES users(id)
+                location TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
         """)
 
-        # Add new product columns safely
-        existing_columns = {
-            row["name"]
-            for row in db.execute("PRAGMA table_info(products)").fetchall()
+        product_columns = {
+            "product_code": "TEXT",
+            "seller_id": "INTEGER",
+            "user_id": "INTEGER",
+            "name": "TEXT",
+            "category": "TEXT",
+            "description": "TEXT",
+            "price": "REAL DEFAULT 0",
+            "wholesale_price": "REAL DEFAULT 0",
+            "stock": "REAL DEFAULT 0",
+            "stock_quantity": "REAL DEFAULT 0",
+            "unit": "TEXT DEFAULT 'Piece'",
+            "selling_type": "TEXT DEFAULT 'Retail'",
+            "sale_type": "TEXT DEFAULT 'Retail'",
+            "min_wholesale_qty": "REAL DEFAULT 1",
+            "wholesale_min_quantity": "REAL DEFAULT 1",
+            "pricing_method": "TEXT DEFAULT 'Unit'",
+            "status": "TEXT DEFAULT 'Active'",
+            "image": "TEXT",
+            "location": "TEXT",
+            "created_at": "TEXT"
         }
 
-        product_columns = [
-            ("unit", "TEXT DEFAULT 'Piece'"),
-            ("sale_type", "TEXT DEFAULT 'Retail / ችርቻሮ'"),
-            ("stock_quantity", "REAL DEFAULT 1"),
-            ("wholesale_price", "REAL DEFAULT 0"),
-            ("wholesale_min_quantity", "REAL DEFAULT 1"),
-            ("pricing_method", "TEXT DEFAULT 'per_unit'")
-        ]
+        for column, definition in product_columns.items():
+            add_column_if_missing(conn, "products", column, definition)
 
-        for column_name, definition in product_columns:
-            if column_name not in existing_columns:
-                db.execute(
-                    f"ALTER TABLE products ADD COLUMN {column_name} {definition}"
-                )
+        # የቀድሞውን መረጃ ከአሮጌ Columns ወደ አዲሶቹ ማስተላለፍ
+        conn.execute("""
+            UPDATE products
+            SET user_id = seller_id
+            WHERE user_id IS NULL AND seller_id IS NOT NULL
+        """)
 
-        # Create orders table
-        db.execute("""
+        conn.execute("""
+            UPDATE products
+            SET seller_id = user_id
+            WHERE seller_id IS NULL AND user_id IS NOT NULL
+        """)
+
+        conn.execute("""
+            UPDATE products
+            SET stock_quantity = stock
+            WHERE stock_quantity = 0 AND stock != 0
+        """)
+
+        conn.execute("""
+            UPDATE products
+            SET stock = stock_quantity
+            WHERE stock = 0 AND stock_quantity != 0
+        """)
+
+        conn.execute("""
+            UPDATE products
+            SET sale_type = selling_type
+            WHERE sale_type IS NULL OR sale_type = ''
+        """)
+
+        conn.execute("""
+            UPDATE products
+            SET wholesale_min_quantity = min_wholesale_qty
+            WHERE wholesale_min_quantity IS NULL
+               OR wholesale_min_quantity = 1
+        """)
+
+        # ---------------- ORDERS ----------------
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS orders (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                product_id INTEGER NOT NULL,
-                buyer_id INTEGER NOT NULL,
-                seller_id INTEGER NOT NULL,
+                order_number TEXT,
+                product_id INTEGER,
+                buyer_id INTEGER,
+                seller_id INTEGER,
                 quantity REAL DEFAULT 1,
-                message TEXT,
-                status TEXT DEFAULT 'Pending',
                 unit_price REAL DEFAULT 0,
+                total_price REAL DEFAULT 0,
+                total_amount REAL DEFAULT 0,
+                message TEXT,
+                buyer_name TEXT,
+                buyer_phone TEXT,
+                status TEXT DEFAULT 'Pending',
                 stock_returned INTEGER DEFAULT 0,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(product_id) REFERENCES products(id)
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
         """)
 
-        # Safely update existing orders table
         order_columns = {
-            row["name"]
-            for row in db.execute("PRAGMA table_info(orders)").fetchall()
+            "order_number": "TEXT",
+            "product_id": "INTEGER",
+            "buyer_id": "INTEGER",
+            "seller_id": "INTEGER",
+            "quantity": "REAL DEFAULT 1",
+            "unit_price": "REAL DEFAULT 0",
+            "total_price": "REAL DEFAULT 0",
+            "total_amount": "REAL DEFAULT 0",
+            "message": "TEXT",
+            "buyer_name": "TEXT",
+            "buyer_phone": "TEXT",
+            "status": "TEXT DEFAULT 'Pending'",
+            "stock_returned": "INTEGER DEFAULT 0",
+            "created_at": "TEXT"
         }
 
-        if "unit_price" not in order_columns:
-            db.execute(
-                "ALTER TABLE orders ADD COLUMN unit_price REAL DEFAULT 0"
-            )
+        for column, definition in order_columns.items():
+            add_column_if_missing(conn, "orders", column, definition)
 
-        if "stock_returned" not in order_columns:
-            db.execute(
-                "ALTER TABLE orders ADD COLUMN stock_returned INTEGER DEFAULT 0"
-            )
+        conn.execute("""
+            UPDATE orders
+            SET total_amount = total_price
+            WHERE total_amount = 0 AND total_price != 0
+        """)
 
-        # Add order tracking and customer snapshot fields safely.
-        order_columns = {
-            row["name"]
-            for row in db.execute("PRAGMA table_info(orders)").fetchall()
-        }
-        extra_order_columns = [
-            ("order_number", "TEXT"),
-            ("buyer_name", "TEXT"),
-            ("buyer_phone", "TEXT"),
-            ("total_amount", "REAL DEFAULT 0"),
-        ]
-        for column_name, definition in extra_order_columns:
-            if column_name not in order_columns:
-                db.execute(
-                    f"ALTER TABLE orders ADD COLUMN {column_name} {definition}"
-                )
+        conn.execute("""
+            UPDATE orders
+            SET total_price = total_amount
+            WHERE total_price = 0 AND total_amount != 0
+        """)
 
-        # Backfill older orders without changing their existing IDs or statuses.
-        old_orders = db.execute("""
-            SELECT orders.id, users.name, users.phone,
-                   orders.quantity, orders.unit_price, products.price
-            FROM orders
-            JOIN users ON users.id = orders.buyer_id
-            JOIN products ON products.id = orders.product_id
-            WHERE orders.order_number IS NULL
-               OR orders.buyer_name IS NULL
-               OR orders.buyer_phone IS NULL
-               OR orders.total_amount IS NULL
-               OR orders.total_amount = 0
-        """).fetchall()
-        for old_order in old_orders:
-            order_id = old_order["id"]
-            unit_price = old_order["unit_price"] or old_order["price"] or 0
-            db.execute("""
-                UPDATE orders
-                SET order_number = COALESCE(order_number, ?),
-                    buyer_name = COALESCE(buyer_name, ?),
-                    buyer_phone = COALESCE(buyer_phone, ?),
-                    total_amount = CASE
-                        WHEN total_amount IS NULL OR total_amount = 0
-                        THEN ? * ?
-                        ELSE total_amount
-                    END
-                WHERE id = ?
-            """, (
-                f"ORD-{order_id:06d}",
-                old_order["name"],
-                old_order["phone"],
-                unit_price,
-                old_order["quantity"] or 0,
-                order_id
-            ))
-
-        db.execute("""
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_order_number
+        # ---------------- INDEXES ----------------
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_orders_order_number
             ON orders(order_number)
         """)
 
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_products_user_id
+            ON products(user_id)
+        """)
 
-init_db()
+        conn.commit()
 
-
+# ---------------- HELPERS ----------------
 # ---------------- HELPERS ----------------
 
 def login_required(func):
@@ -598,25 +639,40 @@ def page(title, template, **data):
        user=session.get("user_id"))
 
 
+
 # ---------------- HOME ----------------
 
 @app.route("/")
 def home():
+
     search = request.args.get("search", "").strip()
     category = request.args.get("category", "").strip()
 
     sql = """
-        SELECT products.*, users.name AS seller_name,
+        SELECT products.*,
+               COALESCE(users.name, users.username, 'Seller') AS seller_name,
                users.phone AS seller_phone
         FROM products
-        JOIN users ON products.user_id = users.id
-        WHERE products.status = 'Available'
+        LEFT JOIN users
+            ON COALESCE(products.user_id, products.seller_id) = users.id
+        WHERE products.status IN ('Available', 'Active')
     """
+
     params = []
 
     if search:
-        sql += " AND (products.name LIKE ? OR products.description LIKE ?)"
-        params.extend([f"%{search}%", f"%{search}%"])
+        sql += """
+            AND (
+                products.name LIKE ?
+                OR products.description LIKE ?
+                OR products.category LIKE ?
+            )
+        """
+        params.extend([
+            f"%{search}%",
+            f"%{search}%",
+            f"%{search}%"
+        ])
 
     if category:
         sql += " AND products.category = ?"
@@ -625,116 +681,246 @@ def home():
     sql += " ORDER BY products.id DESC"
 
     with get_db() as db:
+
         products = db.execute(sql, params).fetchall()
 
-        # Complete available-products price summary (independent of search filters).
+        # All available products price summary
         summary_products = db.execute("""
-            SELECT id, name, unit, price, stock_quantity
+            SELECT id, name, unit, price,
+                   COALESCE(stock_quantity, stock, 0) AS available_stock
             FROM products
-            WHERE status = 'Available'
+            WHERE status IN ('Available', 'Active')
             ORDER BY id ASC
         """).fetchall()
 
+    # Calculate total value of all available stock
     total_whole_item_price = sum(
-        (row["price"] or 0) * (row["stock_quantity"] or 0)
+        (row["price"] or 0) * (row["available_stock"] or 0)
         for row in summary_products
     )
 
     return page("Home", """
+
     <div class="card">
       <h1>FAST EXCHANGE ADDIS</h1>
       <h3>Buy and Sell Anything in Addis Ababa</h3>
       <h3>በቀላሉ ይግዙ፤ ይሽጡ፤ ይለዋወጡ!</h3>
       <p>Find products from sellers around Ethiopia.</p>
-      <a class="btn" href="/add-product">Sell Your Product / ዕቃዎን ይሽጡ</a>
+
+      <a class="btn" href="/add-product">
+        Sell Your Product / ዕቃዎን ይሽጡ
+      </a>
     </div>
 
+    <!-- SEARCH -->
     <div class="card">
       <form method="GET">
-        <input name="search" placeholder="Search products / ዕቃ ይፈልጉ"
-               value="{{ request.args.get('search','') }}">
+
+        <input
+          name="search"
+          placeholder="Search products / ዕቃ ይፈልጉ"
+          value="{{ request.args.get('search','') }}">
+
         <select name="category">
           <option value="">All Categories / ሁሉም</option>
+
           {% for c in categories %}
-            <option value="{{ c }}">{{ c }}</option>
+            <option value="{{ c }}"
+              {% if request.args.get('category') == c %}selected{% endif %}>
+              {{ c }}
+            </option>
           {% endfor %}
+
         </select>
-        <button>Search / ፈልግ</button>
+
+        <button type="submit">Search / ፈልግ</button>
+
+        <a href="/" class="btn">Clear / አጽዳ</a>
+
       </form>
     </div>
 
+    <!-- PRICE SUMMARY -->
     <div class="card">
-      <h2>All Products Price Summary / የሁሉም ዕቃዎች ዋጋ ማጠቃለያ</h2>
-      <p>Each Whole Item Price = Unit Price × Available Stock.</p>
+
+      <h2>
+        All Products Price Summary /
+        የሁሉም ዕቃዎች ዋጋ ማጠቃለያ
+      </h2>
+
+      <p>
+        Each Whole Item Price = Unit Price × Available Stock.
+      </p>
+
       <div style="overflow-x:auto">
+
         <table style="width:100%;border-collapse:collapse;min-width:620px">
+
           <thead>
             <tr style="background:#edf3f8">
               <th style="padding:10px;text-align:left">No.</th>
               <th style="padding:10px;text-align:left">Product Name</th>
               <th style="padding:10px;text-align:right">Stock</th>
               <th style="padding:10px;text-align:right">Unit Price (ETB)</th>
-              <th style="padding:10px;text-align:right">Whole Item Price (ETB)</th>
+              <th style="padding:10px;text-align:right">
+                Whole Item Price (ETB)
+              </th>
             </tr>
           </thead>
+
           <tbody>
+
             {% for item in summary_products %}
+
               <tr style="border-bottom:1px solid #e3eaf0">
-                <td style="padding:10px">{{ "%03d" % loop.index }}</td>
-                <td style="padding:10px">{{ item.name }}</td>
-                <td style="padding:10px;text-align:right">{{ "{:,.2f}".format(item.stock_quantity or 0) }} {{ item.unit or "Piece" }}</td>
-                <td style="padding:10px;text-align:right">{{ "{:,.2f}".format(item.price or 0) }}</td>
-                <td style="padding:10px;text-align:right">{{ "{:,.2f}".format((item.price or 0) * (item.stock_quantity or 0)) }}</td>
+
+                <td style="padding:10px">
+                  {{ "%03d" % loop.index }}
+                </td>
+
+                <td style="padding:10px">
+                  {{ item.name }}
+                </td>
+
+                <td style="padding:10px;text-align:right">
+                  {{ "{:,.2f}".format(item.available_stock or 0) }}
+                  {{ item.unit or "Piece" }}
+                </td>
+
+                <td style="padding:10px;text-align:right">
+                  {{ "{:,.2f}".format(item.price or 0) }}
+                </td>
+
+                <td style="padding:10px;text-align:right">
+                  {{ "{:,.2f}".format(
+                    (item.price or 0) * (item.available_stock or 0)
+                  ) }}
+                </td>
+
               </tr>
+
             {% else %}
-              <tr><td colspan="5" style="padding:12px;text-align:center">No products available yet.</td></tr>
+
+              <tr>
+                <td colspan="5" style="padding:12px;text-align:center">
+                  No products available yet.
+                </td>
+              </tr>
+
             {% endfor %}
+
           </tbody>
+
           <tfoot>
+
             <tr style="background:#e8f7f1;font-weight:bold">
-              <td colspan="4" style="padding:12px;text-align:right">TOTAL PRICE / ጠቅላላ ዋጋ</td>
-              <td style="padding:12px;text-align:right">{{ "{:,.2f}".format(total_whole_item_price) }} ETB</td>
+
+              <td colspan="4" style="padding:12px;text-align:right">
+                TOTAL PRICE / ጠቅላላ ዋጋ
+              </td>
+
+              <td style="padding:12px;text-align:right">
+                {{ "{:,.2f}".format(total_whole_item_price) }} ETB
+              </td>
+
             </tr>
+
           </tfoot>
+
         </table>
+
       </div>
+
     </div>
+
+    <!-- LATEST PRODUCTS -->
 
     <h2>Latest Products / አዳዲስ ዕቃዎች</h2>
+
     <div class="grid">
+
       {% for p in products %}
+
         <div class="card product">
+
           {% if p.image %}
-            <img src="{{ url_for('static',filename='uploads/'+p.image) }}">
+            <img
+              src="{{ url_for('static', filename='uploads/' + p.image) }}"
+              alt="{{ p.name }}"
+              style="width:100%;height:200px;object-fit:cover">
           {% endif %}
+
           <h3>{{ p.name }}</h3>
+
           <p class="price">
-            Unit Price: {{ "{:,.2f}".format(p.price) }} ETB / {{ p.unit or "Piece" }}
-          </p>
-          <p><b>Whole Item Price (all stock):</b>
-            {{ "{:,.2f}".format((p.price or 0) * (p.stock_quantity or 0)) }} ETB
+            Unit Price:
+            {{ "{:,.2f}".format(p.price or 0) }}
+            ETB / {{ p.unit or "Piece" }}
           </p>
 
-{% if p.wholesale_price and p.wholesale_price > 0 %}
-  <p>
-    Wholesale:
-    {{ "{:,.2f}".format(p.wholesale_price) }} ETB / {{ p.unit or "Piece" }}
-  </p>
-  <p>Minimum wholesale quantity: {{ p.wholesale_min_quantity }} {{ p.unit }}</p>
-{% endif %}
-          <p>{{ p.category }}</p>
-          <p>Unit: {{ p.unit or "Piece" }} | Stock: {{ p.stock_quantity or 0 }}</p>
-          <p>{{ p.sale_type or "Retail / ችርቻሮ" }}</p>
-          <p class="muted">{{ p.location }}</p>
-          <a class="btn" href="/product/{{ p.id }}">View Details</a>
+          <p>
+            <b>Whole Item Price (all stock):</b>
+            {{ "{:,.2f}".format(
+                (p.price or 0) *
+                (p.stock_quantity or p.stock or 0)
+            ) }} ETB
+          </p>
+
+          {% if p.wholesale_price and p.wholesale_price > 0 %}
+
+            <p>
+              Wholesale:
+              {{ "{:,.2f}".format(p.wholesale_price) }}
+              ETB / {{ p.unit or "Piece" }}
+            </p>
+
+            <p>
+              Minimum wholesale quantity:
+              {{ p.wholesale_min_quantity or p.min_wholesale_qty or 1 }}
+              {{ p.unit or "Piece" }}
+            </p>
+
+          {% endif %}
+
+          <p>Category: {{ p.category }}</p>
+
+          <p>
+            Unit: {{ p.unit or "Piece" }}
+            |
+            Stock: {{ p.stock_quantity or p.stock or 0 }}
+          </p>
+
+          <p>
+            {{ p.sale_type or p.selling_type or "Retail" }}
+          </p>
+
+          <p class="muted">
+            {{ p.location }}
+          </p>
+
+          <a class="btn" href="/product/{{ p.id }}">
+            View Details
+          </a>
+
         </div>
+
       {% else %}
-        <p>No products found. / እስካሁን ዕቃ አልተገኘም።</p>
+
+        <p>
+          No products found. / እስካሁን ዕቃ አልተገኘም።
+        </p>
+
       {% endfor %}
+
     </div>
-    """, products=products, categories=PRODUCT_CATEGORIES,
-       summary_products=summary_products,
-       total_whole_item_price=total_whole_item_price)
+
+    """,
+
+    products=products,
+    categories=PRODUCT_CATEGORIES,
+    summary_products=summary_products,
+    total_whole_item_price=total_whole_item_price
+    )
 
 
 # ---------------- REGISTER ----------------
@@ -749,37 +935,56 @@ def register():
 
         if not all([name, email, phone, password]):
             flash("Please complete all fields.")
+
         elif len(password) < 8:
             flash("Password must be at least 8 characters.")
+
         else:
             try:
+                username = email
+
                 with get_db() as db:
                     db.execute("""
-                        INSERT INTO users(name,email,phone,password)
-                        VALUES(?,?,?,?)
+                        INSERT INTO users
+                        (username, name, email, phone, password)
+                        VALUES (?, ?, ?, ?, ?)
                     """, (
-                        name, email, phone,
+                        username,
+                        name,
+                        email,
+                        phone,
                         generate_password_hash(password)
                     ))
+
                 flash("Registration successful. Please login.")
                 return redirect(url_for("login"))
+
             except sqlite3.IntegrityError:
                 flash("This email is already registered.")
 
     return page("Register", """
     <div class="card">
       <h2>Create Account / መለያ ይፍጠሩ</h2>
+
       <form method="POST">
+
         <label>Full Name / ሙሉ ስም</label>
         <input name="name" required>
+
         <label>Email</label>
         <input type="email" name="email" required>
+
         <label>Phone Number / ስልክ ቁጥር</label>
         <input name="phone" required>
+
         <label>Password / የይለፍ ቃል</label>
-        <input type="password" name="password" minlength="8" required>
+        <input type="password" name="password"
+               minlength="8" required>
+
         <button type="submit">Register / ተመዝገብ</button>
+
       </form>
+
       <p>Already registered? <a href="/login">Login</a></p>
     </div>
     """)
@@ -795,13 +1000,15 @@ def login():
 
         with get_db() as db:
             user = db.execute(
-                "SELECT * FROM users WHERE email=?", (email,)
+                "SELECT * FROM users WHERE email=?",
+                (email,)
             ).fetchone()
 
         if user and check_password_hash(user["password"], password):
             session.clear()
             session["user_id"] = user["id"]
-            session["user_name"] = user["name"]
+            session["user_name"] = user["name"] or user["username"]
+
             return redirect(url_for("home"))
 
         flash("Incorrect email or password.")
@@ -809,23 +1016,30 @@ def login():
     return page("Login", """
     <div class="card">
       <h2>Login / ግባ</h2>
+
       <form method="POST">
+
         <label>Email</label>
         <input type="email" name="email" required>
+
         <label>Password</label>
         <input type="password" name="password" required>
-        <button>Login / ግባ</button>
+
+        <button type="submit">Login / ግባ</button>
+
       </form>
+
       <p>New user? <a href="/register">Create Account</a></p>
     </div>
     """)
 
 
+# ---------------- LOGOUT ----------------
+
 @app.route("/logout")
 def logout():
     session.clear()
     return redirect(url_for("home"))
-
 
 
 # ---------------- ADD PRODUCT ----------------
@@ -859,9 +1073,11 @@ def add_product():
         try:
             stock_quantity = float(request.form.get("stock_quantity", ""))
             entered_price = float(request.form.get("price", ""))
+
             wholesale_price = float(
                 request.form.get("wholesale_price", "0") or 0
             )
+
             wholesale_min_quantity = float(
                 request.form.get("wholesale_min_quantity", "1") or 1
             )
@@ -872,17 +1088,21 @@ def add_product():
             if wholesale_price < 0 or wholesale_min_quantity <= 0:
                 raise ValueError()
 
-        except ValueError:
+        except (ValueError, TypeError):
             flash("Enter valid quantity and prices.")
             return redirect(url_for("add_product"))
 
-        # Calculate retail unit price
+        # ---------------- PRICE CALCULATION ----------------
+
         if pricing_method == "total_stock":
             price = entered_price / stock_quantity
+            total_stock_price = entered_price
         else:
             price = entered_price
+            total_stock_price = price * stock_quantity
 
-        # Wholesale price is entered per unit
+        # ---------------- WHOLESALE VALIDATION ----------------
+
         if "Wholesale" in sale_type and wholesale_price <= 0:
             flash("Enter a valid wholesale price.")
             return redirect(url_for("add_product"))
@@ -895,30 +1115,53 @@ def add_product():
             flash("Wholesale price should not be higher than retail price.")
             return redirect(url_for("add_product"))
 
+        # ---------------- IMAGE UPLOAD ----------------
+
         file = request.files.get("image")
         filename = None
 
         if file and file.filename:
+
             if not allowed_file(file.filename):
                 flash("Only JPG, PNG and WEBP images are allowed.")
                 return redirect(url_for("add_product"))
 
             safe_name = secure_filename(file.filename)
             filename = str(uuid.uuid4()) + "_" + safe_name
+
             file.save(os.path.join(UPLOAD_FOLDER, filename))
 
+        # ---------------- SAVE PRODUCT ----------------
+
+        user_id = session["user_id"]
+
         with get_db() as db:
+
             db.execute("""
                 INSERT INTO products
                 (
-                    user_id, name, category, description, price,
-                    location, image, unit, sale_type, stock_quantity,
-                    wholesale_price, wholesale_min_quantity,
+                    user_id,
+                    seller_id,
+                    name,
+                    category,
+                    description,
+                    price,
+                    location,
+                    image,
+                    unit,
+                    sale_type,
+                    selling_type,
+                    stock_quantity,
+                    stock,
+                    wholesale_price,
+                    wholesale_min_quantity,
+                    min_wholesale_qty,
                     pricing_method
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
-                session["user_id"],
+                user_id,
+                user_id,
                 name,
                 category,
                 description,
@@ -927,13 +1170,21 @@ def add_product():
                 filename,
                 unit,
                 sale_type,
+                sale_type,
+                stock_quantity,
                 stock_quantity,
                 wholesale_price,
+                wholesale_min_quantity,
                 wholesale_min_quantity,
                 pricing_method
             ))
 
-        flash("Product added successfully!")
+        flash(
+            f"Product added successfully! "
+            f"Unit price: {price:.2f} ETB. "
+            f"Total stock value: {total_stock_price:.2f} ETB."
+        )
+
         return redirect(url_for("home"))
 
     return page("Add Product", """
@@ -971,8 +1222,12 @@ def add_product():
 
         <label>Pricing Method / የዋጋ አስገባገብ ዘዴ</label>
         <select name="pricing_method" id="pricingMethod">
-          <option value="per_unit">Price per Unit / የአንድ መለኪያ ዋጋ</option>
-          <option value="total_stock">Total Stock Price / የጠቅላላ ዕቃ ዋጋ</option>
+          <option value="per_unit">
+            Price per Unit / የአንድ መለኪያ ዋጋ
+          </option>
+          <option value="total_stock">
+            Total Stock Price / የጠቅላላ ዕቃ ዋጋ
+          </option>
         </select>
 
         <label>Available Stock / የዕቃ መጠን</label>
@@ -1007,7 +1262,7 @@ def add_product():
             step="0.01"
             value="0">
 
-          <label>Minimum Wholesale Quantity / የጅምላ ዝቅተኛ መጠን</label>
+          <label>Minimum Wholesale Quantity</label>
           <input
             type="number"
             name="wholesale_min_quantity"
@@ -1074,11 +1329,17 @@ def add_product():
                 : enteredPrice;
 
             const wholeItemPrice = unitPrice * quantity;
+
             pricePreview.innerHTML =
-                "<b>Unit Price:</b> " + unitPrice.toFixed(2) + " ETB / unit<br>" +
-                "<b>Whole Item Price (all available stock):</b> " +
+                "<b>Unit Price:</b> " +
+                unitPrice.toFixed(2) + " ETB / unit<br>" +
+
+                "<b>Whole Item Price:</b> " +
                 wholeItemPrice.toFixed(2) + " ETB<br>" +
-                "<b>Total Price:</b> " + wholeItemPrice.toFixed(2) + " ETB";
+
+                "<b>Total Stock Value:</b> " +
+                wholeItemPrice.toFixed(2) + " ETB";
+
         } else {
             pricePreview.textContent = "Enter quantity and price.";
         }
@@ -1098,55 +1359,314 @@ def add_product():
     sale_types=SALE_TYPES
     )
 
+    # ---------------- SHOPPING CART ----------------
+
+@app.route("/add-to-cart/<int:product_id>", methods=["POST"])
+@login_required
+def add_to_cart(product_id):
+
+    with get_db() as db:
+        product = db.execute("""
+            SELECT id, name, stock_quantity, status, user_id
+            FROM products
+            WHERE id = ?
+        """, (product_id,)).fetchone()
+
+    if not product or product["status"] != "Available":
+        flash("Product is unavailable.")
+        return redirect(url_for("home"))
+
+    if product["user_id"] == session["user_id"]:
+        flash("You cannot buy your own product.")
+        return redirect(url_for("product_detail", product_id=product_id))
+
+    try:
+        quantity = float(request.form.get("quantity", "1"))
+        if quantity <= 0:
+            raise ValueError()
+    except ValueError:
+        flash("Enter a valid quantity.")
+        return redirect(url_for("product_detail", product_id=product_id))
+
+    cart = session.get("cart", {})
+    key = str(product_id)
+
+    new_quantity = float(cart.get(key, 0)) + quantity
+
+    if new_quantity > product["stock_quantity"]:
+        flash("Quantity exceeds available stock.")
+        return redirect(url_for("product_detail", product_id=product_id))
+
+    cart[key] = new_quantity
+    session["cart"] = cart
+    session.modified = True
+
+    flash(product["name"] + " added to cart.")
+    return redirect(url_for("cart"))
+
+
+@app.route("/cart")
+@login_required
+def cart():
+
+    cart_data = session.get("cart", {})
+    items = []
+    grand_total = 0
+
+    with get_db() as db:
+        for product_id, quantity in cart_data.items():
+
+            p = db.execute("""
+                SELECT * FROM products
+                WHERE id = ? AND status = 'Available'
+            """, (int(product_id),)).fetchone()
+
+            if not p:
+                continue
+
+            quantity = float(quantity)
+
+            if quantity > p["stock_quantity"]:
+                quantity = p["stock_quantity"]
+
+            sale_type = p["sale_type"] or ""
+
+            if "Wholesale" in sale_type and "Both" not in sale_type:
+                unit_price = p["wholesale_price"] or p["price"]
+            elif (
+                "Both" in sale_type
+                and quantity >= p["wholesale_min_quantity"]
+            ):
+                unit_price = p["wholesale_price"] or p["price"]
+            else:
+                unit_price = p["price"]
+
+            total = quantity * unit_price
+            grand_total += total
+
+            items.append({
+                "id": p["id"],
+                "name": p["name"],
+                "code": p["product_code"] or f"{p['id']:03d}",
+                "unit": p["unit"],
+                "quantity": quantity,
+                "stock": p["stock_quantity"],
+                "unit_price": unit_price,
+                "total": total
+            })
+
+    return page("Shopping Cart", """
+    <div class="card">
+      <h2>Shopping Cart / የግዢ ዕቃዎች</h2>
+
+      <div style="overflow-x:auto">
+      <table>
+        <thead>
+          <tr>
+            <th>Product ID</th>
+            <th>Product</th>
+            <th>Quantity</th>
+            <th>Unit Price</th>
+            <th>Total</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for item in items %}
+          <tr>
+            <td>{{ item.code }}</td>
+            <td>{{ item.name }}</td>
+            <td>{{ item.quantity }} {{ item.unit }}</td>
+            <td>{{ "{:,.2f}".format(item.unit_price) }} ETB</td>
+            <td>{{ "{:,.2f}".format(item.total) }} ETB</td>
+            <td>
+              <form method="POST"
+                    action="/remove-from-cart/{{ item.id }}">
+                <button style="background:#b42318">Remove</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6">Your cart is empty.</td></tr>
+        {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="4">GRAND TOTAL</td>
+            <td colspan="2" class="price">
+              {{ "{:,.2f}".format(grand_total) }} ETB
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+      </div>
+
+      <p>
+        <a class="btn" href="/">Continue Shopping</a>
+      </p>
+
+      {% if items %}
+        <form method="POST" action="/checkout">
+          <label>Message to Seller</label>
+          <textarea name="message"></textarea>
+          <button class="publish-btn">
+            Place All Orders / ሁሉንም አዝዝ
+          </button>
+        </form>
+      {% endif %}
+    </div>
+    """, items=items, grand_total=grand_total)
+
+
+@app.route("/remove-from-cart/<int:product_id>", methods=["POST"])
+@login_required
+def remove_from_cart(product_id):
+
+    cart = session.get("cart", {})
+    cart.pop(str(product_id), None)
+
+    session["cart"] = cart
+    session.modified = True
+
+    flash("Product removed from cart.")
+    return redirect(url_for("cart"))
+
+
 
 # ---------------- PRODUCT DETAILS ----------------
 
 @app.route("/product/<int:product_id>")
 def product_detail(product_id):
+
     with get_db() as db:
+
         p = db.execute("""
-            SELECT products.*, users.name AS seller_name,
+            SELECT products.*,
+                   COALESCE(users.name, users.username, 'Seller')
+                       AS seller_name,
                    users.phone AS seller_phone
-            FROM products JOIN users ON products.user_id=users.id
-            WHERE products.id=?
+            FROM products
+            LEFT JOIN users
+                ON COALESCE(products.user_id, products.seller_id) = users.id
+            WHERE products.id = ?
         """, (product_id,)).fetchone()
 
     if not p:
         return "Product not found", 404
 
-    if p["status"] != "Available":
+    if p["status"] not in ("Available", "Active"):
         return "This product is no longer available.", 404
 
+    stock = p["stock_quantity"] or p["stock"] or 0
+    unit = p["unit"] or "Piece"
+    price = p["price"] or 0
+    whole_item_price = price * stock
+
     return page("Product Details", """
+
     <div class="card">
+
       {% if p.image %}
-        <img style="width:100%;max-height:400px;object-fit:contain"
-             src="{{ url_for('static',filename='uploads/'+p.image) }}">
+        <img
+          style="width:100%;max-height:400px;object-fit:contain"
+          src="{{ url_for('static', filename='uploads/' + p.image) }}"
+          alt="{{ p.name }}">
       {% endif %}
+
       <h1>{{ p.name }}</h1>
-      <p><b>Unit Price:</b> {{ "{:,.2f}".format(p.price) }} ETB / {{ p.unit or "Piece" }}</p>
-      <p class="price"><b>Whole Item Price (all available stock):</b>
-        {{ "{:,.2f}".format((p.price or 0) * (p.stock_quantity or 0)) }} ETB
+
+      <p>
+        <b>Unit Price:</b>
+        {{ "{:,.2f}".format(p.price or 0) }}
+        ETB / {{ p.unit or "Piece" }}
       </p>
-      <p><b>Category:</b> {{ p.category }}</p>
-      <p><b>Unit:</b> {{ p.unit or "Piece" }}</p>
-      <p><b>Selling type:</b> {{ p.sale_type or "Retail / ችርቻሮ" }}</p>
-      <p><b>Available stock:</b> {{ p.stock_quantity or 0 }} {{ p.unit or "Piece" }}</p>
-      <p><b>Description:</b> {{ p.description }}</p>
-      <p><b>Location:</b> {{ p.location }}</p>
-      <hr>
-      <h3>Seller Information / የሻጭ መረጃ</h3>
-      <p>{{ p.seller_name }}</p>
-      <p>{{ p.seller_phone }}</p>
-      <a class="btn" href="tel:{{ p.seller_phone }}">Call Seller</a>
-      <a class="btn"
-         href="https://wa.me/{{ p.seller_phone.lstrip('+') }}">
-         WhatsApp Seller
-      </a>
-      {% if session.get('user_id') and session.get('user_id') != p.user_id %}
-        <p><a class="btn" href="/order/{{ p.id }}">Order Now / አዝዝ</a></p>
+
+      <p class="price">
+        <b>Whole Item Price (all available stock):</b>
+        {{ "{:,.2f}".format(
+            (p.price or 0) *
+            (p.stock_quantity or p.stock or 0)
+        ) }} ETB
+      </p>
+
+      {% if p.wholesale_price and p.wholesale_price > 0 %}
+
+        <p>
+          <b>Wholesale Price:</b>
+          {{ "{:,.2f}".format(p.wholesale_price) }}
+          ETB / {{ p.unit or "Piece" }}
+        </p>
+
+        <p>
+          <b>Minimum Wholesale Quantity:</b>
+          {{ p.wholesale_min_quantity or p.min_wholesale_qty or 1 }}
+          {{ p.unit or "Piece" }}
+        </p>
+
       {% endif %}
+
+      <p><b>Category:</b> {{ p.category }}</p>
+
+      <p><b>Unit:</b> {{ p.unit or "Piece" }}</p>
+
+      <p>
+        <b>Selling type:</b>
+        {{ p.sale_type or p.selling_type or "Retail" }}
+      </p>
+
+      <p>
+        <b>Available stock:</b>
+        {{ p.stock_quantity or p.stock or 0 }}
+        {{ p.unit or "Piece" }}
+      </p>
+
+      <p><b>Description:</b> {{ p.description }}</p>
+
+      <p><b>Location:</b> {{ p.location }}</p>
+
+      <hr>
+
+      <h3>Seller Information / የሻጭ መረጃ</h3>
+
+      <p>{{ p.seller_name }}</p>
+
+      {% if p.seller_phone %}
+
+        <p>{{ p.seller_phone }}</p>
+
+        <a class="btn"
+           href="tel:{{ p.seller_phone }}">
+           Call Seller
+        </a>
+
+        <a class="btn"
+           href="https://wa.me/{{ p.seller_phone|replace('+','')|replace(' ','') }}">
+           WhatsApp Seller
+        </a>
+
+      {% else %}
+
+        <p>Seller phone number not available.</p>
+
+      {% endif %}
+
+      {% if session.get('user_id')
+            and session.get('user_id') != (p.user_id or p.seller_id) %}
+
+        <p>
+          <a class="btn" href="/order/{{ p.id }}">
+            Order Now / አዝዝ
+          </a>
+        </p>
+
+      {% endif %}
+
+      <p>
+        <a href="/" class="btn">Back to Products</a>
+      </p>
+
     </div>
+
     """, p=p)
 
 
