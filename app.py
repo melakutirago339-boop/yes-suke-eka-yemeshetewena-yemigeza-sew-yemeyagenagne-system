@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from functools import wraps
 from datetime import datetime
 
@@ -37,10 +38,30 @@ SALE_TYPES = ["Retail / ችርቻሮ", "Wholesale / ጅምላ", "Both / ሁለ�
 
 # ---------------- DATABASE ----------------
 
+
+from contextlib import contextmanager
+
+
+@contextmanager
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
+
+    conn = sqlite3.connect(
+        DB_PATH,
+        timeout=30
+    )
+
     conn.row_factory = sqlite3.Row
-    return conn
+
+    try:
+        yield conn
+        conn.commit()
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
 
 
 def add_column_if_missing(conn, table, column, definition):
@@ -379,6 +400,7 @@ def allowed_file(filename):
 
 
 
+
 STYLE = """
 <style>
 * {
@@ -409,10 +431,14 @@ nav a {
     color: white;
     text-decoration: none;
     margin: 5px;
+    padding: 8px 10px;
+    display: inline-block;
+    border-radius: 4px;
 }
 
 nav a:hover {
-    text-decoration: underline;
+    background: #28527f;
+    text-decoration: none;
 }
 
 .logo {
@@ -421,7 +447,19 @@ nav a:hover {
     color: #70e0b0;
 }
 
-/* Main worksheet */
+/* Cart navigation link */
+.cart-link {
+    background: #217346;
+    color: white !important;
+    font-weight: bold;
+    border: 1px solid #70ad47;
+}
+
+.cart-link:hover {
+    background: #185c37;
+}
+
+/* Main container */
 .container {
     max-width: 1450px;
     margin: 20px auto;
@@ -431,7 +469,7 @@ nav a:hover {
 .card {
     background: white;
     border: 1px solid #b8c5d1;
-    border-radius: 2px;
+    border-radius: 4px;
     padding: 18px;
     margin-bottom: 18px;
     box-shadow: 0 1px 3px #00000012;
@@ -446,7 +484,12 @@ h2 {
     padding-bottom: 10px;
 }
 
-/* Excel-like tables on every page */
+/* Tables */
+.table-responsive {
+    width: 100%;
+    overflow-x: auto;
+}
+
 table {
     width: 100%;
     border-collapse: collapse;
@@ -484,7 +527,7 @@ tfoot td {
     border: 1px solid #a6b9c9;
 }
 
-/* Form worksheet appearance */
+/* Forms */
 label {
     display: block;
     font-weight: bold;
@@ -498,8 +541,8 @@ input, select, textarea {
     padding: 10px;
     margin: 4px 0 12px;
     border: 1px solid #aabaca;
-    border-radius: 2px;
-    background: #ffffff;
+    border-radius: 4px;
+    background: white;
     font-size: 15px;
     color: #203047;
 }
@@ -519,15 +562,34 @@ button, .btn {
     color: white;
     padding: 11px 17px;
     border: 1px solid #185c37;
-    border-radius: 2px;
+    border-radius: 4px;
     text-decoration: none;
     display: inline-block;
     cursor: pointer;
     font-weight: bold;
+    font-size: 14px;
 }
 
 button:hover, .btn:hover {
     background: #185c37;
+}
+
+.btn-danger {
+    background: #c0392b;
+    border-color: #962d22;
+}
+
+.btn-danger:hover {
+    background: #962d22;
+}
+
+.btn-secondary {
+    background: #526579;
+    border-color: #394b5c;
+}
+
+.btn-secondary:hover {
+    background: #394b5c;
 }
 
 .price {
@@ -545,25 +607,18 @@ button:hover, .btn:hover {
     border: 1px solid #70ad47;
     padding: 12px;
     margin-bottom: 12px;
-    border-radius: 2px;
+    border-radius: 4px;
 }
 
-/* Product cards: spreadsheet-style cells */
+/* Product cards */
 .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-    gap: 0;
-    border-top: 1px solid #aabaca;
-    border-left: 1px solid #aabaca;
+    gap: 12px;
 }
 
 .grid .card {
     margin: 0;
-    border-radius: 0;
-    border: none;
-    border-right: 1px solid #aabaca;
-    border-bottom: 1px solid #aabaca;
-    box-shadow: none;
 }
 
 .product img {
@@ -580,7 +635,8 @@ button:hover, .btn:hover {
     margin: 20px auto;
     padding: 22px;
     border: 1px solid #aabaca;
-    border-radius: 2px;
+    border-radius: 4px;
+    background: white;
 }
 
 .add-product-card h2 {
@@ -611,7 +667,6 @@ button:hover, .btn:hover {
     width: 100%;
     min-height: 45px;
     margin: 0;
-    border-radius: 2px;
 }
 
 .publish-btn {
@@ -643,9 +698,27 @@ form:has(input[name="search"]) select {
     margin: 0;
 }
 
-/* Order action forms */
+/* Order forms */
 form[onsubmit] {
     margin-top: 10px;
+}
+
+/* Cart */
+.cart-total {
+    background: #e2f0d9;
+    padding: 18px;
+    border: 1px solid #70ad47;
+    border-radius: 4px;
+    margin-top: 18px;
+    font-size: 20px;
+    font-weight: bold;
+}
+
+.cart-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 15px;
 }
 
 /* Footer */
@@ -670,15 +743,23 @@ a {
 
     .card {
         padding: 12px;
+        overflow-x: auto;
     }
 
     nav {
         padding: 12px;
+        align-items: flex-start;
     }
 
     nav div {
         display: flex;
         flex-wrap: wrap;
+        gap: 5px;
+    }
+
+    nav a {
+        margin: 2px;
+        padding: 7px;
     }
 
     form:has(input[name="search"]) {
@@ -687,10 +768,6 @@ a {
 
     table {
         min-width: 650px;
-    }
-
-    .card {
-        overflow-x: auto;
     }
 
     .grid {
@@ -717,14 +794,25 @@ a {
     .form-table .field-label {
         width: 100%;
     }
+
+    .cart-actions button,
+    .cart-actions .btn {
+        width: 100%;
+        text-align: center;
+    }
 }
 </style>
 """
 
 
 
+
 def page(title, template, **data):
     body = render_template_string(template, **data)
+
+    cart = session.get("cart", {})
+    cart_count = len(cart)
+
     return render_template_string("""
     <!DOCTYPE html>
     <html>
@@ -735,35 +823,59 @@ def page(title, template, **data):
     </head>
     <body>
       {{ style|safe }}
+
       <nav>
         <a class="logo" href="/">FAST EXCHANGE ADDIS</a>
+
         <div>
           <a href="/">Home / መነሻ</a>
+
           {% if user %}
             <a href="/add-product">Sell / ሽጥ</a>
+
+            <a href="/cart" class="cart-link">
+              🛒 Cart ({{ cart_count }})
+            </a>
+
             <a href="/my-orders">My Orders</a>
             <a href="/seller-orders">Seller Orders</a>
             <a href="/logout">Logout</a>
           {% else %}
+            <a href="/cart" class="cart-link">
+              🛒 Cart ({{ cart_count }})
+            </a>
             <a href="/login">Login</a>
             <a href="/register">Register</a>
           {% endif %}
         </div>
       </nav>
+
       <main class="container">
+
         {% with messages = get_flashed_messages() %}
           {% for message in messages %}
             <div class="flash">{{ message }}</div>
           {% endfor %}
         {% endwith %}
+
         {{ body|safe }}
+
       </main>
-      <footer>FAST EXCHANGE ADDIS | Buy • Sell • Exchange
-      <br>© 2026</footer>
+
+      <footer>
+        FAST EXCHANGE ADDIS | Buy • Sell • Exchange
+        <br>© 2026
+      </footer>
+
     </body>
     </html>
-    """, title=title, body=body, style=STYLE,
-       user=session.get("user_id"))
+    """,
+    title=title,
+    body=body,
+    style=STYLE,
+    user=session.get("user_id"),
+    cart_count=cart_count
+    )
 
 
 
@@ -1627,18 +1739,48 @@ def cart():
         {% for item in items %}
           <tr>
             <td>{{ item.code }}</td>
-            <td>{{ item.name }}</td>
-            <td>{{ item.quantity }} {{ item.unit }}</td>
-            <td>{{ "{:,.2f}".format(item.unit_price) }} ETB</td>
-            <td>{{ "{:,.2f}".format(item.total) }} ETB</td>
-            <td>
-              <form method="POST"
-                    action="/remove-from-cart/{{ item.id }}">
-                <button type="submit" style="background:#b42318">
-                  Remove
-                </button>
-              </form>
-            </td>
+
+<td>{{ item.name }}</td>
+
+<td>
+  <form method="POST"
+        action="/update-cart/{{ item.id }}">
+
+    <input
+      type="number"
+      name="quantity"
+      value="{{ item.quantity }}"
+      min="0.001"
+      max="{{ item.stock }}"
+      step="any"
+      required
+      style="width:110px">
+
+    <button type="submit">Update</button>
+
+    <small>{{ item.unit }}</small>
+
+  </form>
+</td>
+
+<td>
+  {{ "{:,.2f}".format(item.unit_price) }} ETB
+</td>
+
+<td class="price">
+  {{ "{:,.2f}".format(item.total) }} ETB
+</td>
+
+<td>
+  <form method="POST"
+        action="/remove-from-cart/{{ item.id }}">
+
+    <button type="submit" class="btn-danger">
+      Remove
+    </button>
+
+  </form>
+</td>
           </tr>
         {% else %}
           <tr>
@@ -1673,6 +1815,61 @@ def cart():
       {% endif %}
     </div>
     """, items=items, grand_total=grand_total)
+    
+# ---------------- UPDATE CART QUANTITY ----------------
+
+@app.route("/update-cart/<int:product_id>", methods=["POST"])
+@login_required
+def update_cart(product_id):
+
+    try:
+        quantity = float(request.form.get("quantity", "0"))
+
+        if quantity <= 0:
+            raise ValueError()
+
+    except (ValueError, TypeError):
+        flash("Please enter a valid quantity.")
+        return redirect(url_for("cart"))
+
+    with get_db() as db:
+
+        product = db.execute("""
+            SELECT
+                COALESCE(
+                    NULLIF(stock_quantity, 0),
+                    stock,
+                    0
+                ) AS available_stock
+            FROM products
+            WHERE id = ?
+              AND status IN ('Available', 'Active')
+        """, (product_id,)).fetchone()
+
+    if not product:
+        flash("Product is unavailable.")
+        return redirect(url_for("cart"))
+
+    if quantity > product["available_stock"]:
+        flash("Quantity exceeds available stock.")
+        return redirect(url_for("cart"))
+
+    cart = session.get("cart", {})
+    key = str(product_id)
+
+    if key not in cart:
+        flash("Product is not in your cart.")
+        return redirect(url_for("cart"))
+
+    cart[key] = quantity
+
+    session["cart"] = cart
+    session.modified = True
+
+    flash("Cart quantity updated successfully.")
+
+    return redirect(url_for("cart"))
+
 
 
 @app.route("/remove-from-cart/<int:product_id>", methods=["POST"])
@@ -1856,6 +2053,7 @@ def checkout():
 
 
 
+
 # ---------------- PRODUCT DETAILS ----------------
 
 @app.route("/product/<int:product_id>")
@@ -1976,9 +2174,53 @@ def product_detail(product_id):
       {% if session.get('user_id')
             and session.get('user_id') != (p.user_id or p.seller_id) %}
 
+        {% if (p.stock_quantity or p.stock or 0) > 0 %}
+
+          <hr>
+
+          <h3>Shopping Cart / የግዢ ቅርጫት</h3>
+
+          <form method="POST" action="/add-to-cart/{{ p.id }}">
+
+            <label>
+              Quantity / ብዛት
+              ({{ p.unit or "Piece" }})
+            </label>
+
+            <input
+              type="number"
+              name="quantity"
+              min="1"
+              max="{{ p.stock_quantity or p.stock }}"
+              value="1"
+              step="any"
+              required>
+
+            <button type="submit" class="btn">
+              🛒 Add to Cart / ወደ Cart ጨምር
+            </button>
+
+          </form>
+
+          <p>
+            <a class="btn" href="/order/{{ p.id }}">
+              Order Now / አዝዝ
+            </a>
+          </p>
+
+        {% else %}
+
+          <p class="flash">
+            This product is out of stock.
+          </p>
+
+        {% endif %}
+
+      {% elif not session.get('user_id') %}
+
         <p>
-          <a class="btn" href="/order/{{ p.id }}">
-            Order Now / አዝዝ
+          <a class="btn" href="/login">
+            Login to Buy / ለመግዛት Login ያድርጉ
           </a>
         </p>
 
@@ -1991,6 +2233,7 @@ def product_detail(product_id):
     </div>
 
     """, p=p)
+
 
 
 # ---------------- PLACE ORDER ----------------
@@ -2564,6 +2807,13 @@ def health():
     return {"status": "ok", "app": "FAST EXCHANGE ADDIS"}
 
 
+# Initialize database when application starts
+init_db()
+
+
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)),
-            debug=False)
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 5000)),
+        debug=False
+    )
