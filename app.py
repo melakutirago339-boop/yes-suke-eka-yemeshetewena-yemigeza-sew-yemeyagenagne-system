@@ -1286,7 +1286,8 @@ def logout():
 
 
 
-# ---------------- ADD PRODUCT ----------------
+
+# ---------------- ADD MULTIPLE PRODUCTS - TABLE FORM ----------------
 
 @app.route("/add-product", methods=["GET", "POST"])
 @login_required
@@ -1294,307 +1295,565 @@ def add_product():
 
     if request.method == "POST":
 
-        name = request.form.get("name", "").strip()
-        category = request.form.get("category", "").strip()
-        description = request.form.get("description", "").strip()
-        location = request.form.get("location", "").strip()
-        unit = request.form.get("unit", "Piece").strip()
-        sale_type = request.form.get("sale_type", SALE_TYPES[0]).strip()
-        pricing_method = request.form.get("pricing_method", "per_unit")
+        names = request.form.getlist("name[]")
+        categories = request.form.getlist("category[]")
+        units = request.form.getlist("unit[]")
+        sale_types = request.form.getlist("sale_type[]")
+        pricing_methods = request.form.getlist("pricing_method[]")
+        quantities = request.form.getlist("stock_quantity[]")
+        prices = request.form.getlist("price[]")
+        wholesale_prices = request.form.getlist("wholesale_price[]")
+        wholesale_minimums = request.form.getlist("wholesale_min_quantity[]")
+        locations = request.form.getlist("location[]")
+        descriptions = request.form.getlist("description[]")
+        images = request.files.getlist("image[]")
 
-        if not name or category not in PRODUCT_CATEGORIES or not location:
-            flash("Please complete all required fields.")
+        row_count = len(names)
+
+        if row_count == 0:
+            flash("Please add at least one product.")
             return redirect(url_for("add_product"))
 
-        if unit not in PRODUCT_UNITS or sale_type not in SALE_TYPES:
-            flash("Invalid product options.")
+        all_lists = [
+            categories, units, sale_types, pricing_methods,
+            quantities, prices, wholesale_prices,
+            wholesale_minimums, locations, descriptions
+        ]
+
+        if any(len(items) != row_count for items in all_lists):
+            flash("Product information is incomplete.")
             return redirect(url_for("add_product"))
 
-        if pricing_method not in ["per_unit", "total_stock"]:
-            flash("Invalid pricing method.")
+        if len(images) != row_count:
+            flash("Product image information is invalid.")
             return redirect(url_for("add_product"))
 
+        products_to_save = []
+        total_value = 0
+
+        # Validate every product before saving.
         try:
-            stock_quantity = float(request.form.get("stock_quantity", ""))
-            entered_price = float(request.form.get("price", ""))
+            for i in range(row_count):
 
-            wholesale_price = float(
-                request.form.get("wholesale_price", "0") or 0
-            )
+                name = names[i].strip()
+                category = categories[i].strip()
+                unit = units[i].strip()
+                sale_type = sale_types[i].strip()
+                method = pricing_methods[i].strip()
+                location = locations[i].strip()
+                description = descriptions[i].strip()
 
-            wholesale_min_quantity = float(
-                request.form.get("wholesale_min_quantity", "1") or 1
-            )
+                if not name or not location:
+                    raise ValueError(
+                        f"Row {i + 1}: Product name and location are required."
+                    )
 
-            if stock_quantity <= 0 or entered_price <= 0:
-                raise ValueError()
+                if category not in PRODUCT_CATEGORIES:
+                    raise ValueError(f"Row {i + 1}: Invalid category.")
 
-            if wholesale_price < 0 or wholesale_min_quantity <= 0:
-                raise ValueError()
+                if unit not in PRODUCT_UNITS:
+                    raise ValueError(f"Row {i + 1}: Invalid unit.")
 
-        except (ValueError, TypeError):
-            flash("Enter valid quantity and prices.")
+                if sale_type not in SALE_TYPES:
+                    raise ValueError(f"Row {i + 1}: Invalid selling type.")
+
+                if method not in ["per_unit", "total_stock"]:
+                    raise ValueError(f"Row {i + 1}: Invalid pricing method.")
+
+                quantity = float(quantities[i])
+                entered_price = float(prices[i])
+
+                wholesale_price = float(
+                    wholesale_prices[i] or 0
+                )
+
+                wholesale_minimum = float(
+                    wholesale_minimums[i] or 1
+                )
+
+                if quantity <= 0 or entered_price <= 0:
+                    raise ValueError(
+                        f"Row {i + 1}: Quantity and price must be positive."
+                    )
+
+                if wholesale_price < 0 or wholesale_minimum <= 0:
+                    raise ValueError(
+                        f"Row {i + 1}: Invalid wholesale information."
+                    )
+
+                # Calculate actual unit price.
+                if method == "total_stock":
+                    unit_price = entered_price / quantity
+                    stock_total = entered_price
+                else:
+                    unit_price = entered_price
+                    stock_total = unit_price * quantity
+
+                if "Wholesale" in sale_type and wholesale_price <= 0:
+                    raise ValueError(
+                        f"Row {i + 1}: Enter wholesale price."
+                    )
+
+                if "Both" in sale_type and wholesale_price <= 0:
+                    raise ValueError(
+                        f"Row {i + 1}: Enter wholesale price."
+                    )
+
+                if wholesale_price > 0 and wholesale_price > unit_price:
+                    raise ValueError(
+                        f"Row {i + 1}: Wholesale price cannot exceed retail price."
+                    )
+
+                # Validate image.
+                file = images[i]
+                filename = None
+
+                if file and file.filename:
+
+                    if not allowed_file(file.filename):
+                        raise ValueError(
+                            f"Row {i + 1}: Only JPG, PNG and WEBP images allowed."
+                        )
+
+                    safe_name = secure_filename(file.filename)
+                    filename = str(uuid.uuid4()) + "_" + safe_name
+
+                products_to_save.append({
+                    "name": name,
+                    "category": category,
+                    "unit": unit,
+                    "sale_type": sale_type,
+                    "method": method,
+                    "quantity": quantity,
+                    "price": unit_price,
+                    "wholesale_price": wholesale_price,
+                    "wholesale_minimum": wholesale_minimum,
+                    "location": location,
+                    "description": description,
+                    "filename": filename,
+                    "file": file,
+                    "stock_total": stock_total
+                })
+
+                total_value += stock_total
+
+        except (ValueError, TypeError, ZeroDivisionError) as error:
+            flash("Product validation failed: " + str(error))
             return redirect(url_for("add_product"))
 
-        # ---------------- PRICE CALCULATION ----------------
-
-        if pricing_method == "total_stock":
-            price = entered_price / stock_quantity
-            total_stock_price = entered_price
-        else:
-            price = entered_price
-            total_stock_price = price * stock_quantity
-
-        # ---------------- WHOLESALE VALIDATION ----------------
-
-        if "Wholesale" in sale_type and wholesale_price <= 0:
-            flash("Enter a valid wholesale price.")
-            return redirect(url_for("add_product"))
-
-        if "Both" in sale_type and wholesale_price <= 0:
-            flash("For Retail and Wholesale, enter wholesale price too.")
-            return redirect(url_for("add_product"))
-
-        if wholesale_price > 0 and wholesale_price > price:
-            flash("Wholesale price should not be higher than retail price.")
-            return redirect(url_for("add_product"))
-
-        # ---------------- IMAGE UPLOAD ----------------
-
-        file = request.files.get("image")
-        filename = None
-
-        if file and file.filename:
-
-            if not allowed_file(file.filename):
-                flash("Only JPG, PNG and WEBP images are allowed.")
-                return redirect(url_for("add_product"))
-
-            safe_name = secure_filename(file.filename)
-            filename = str(uuid.uuid4()) + "_" + safe_name
-
-            os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-            file.save(os.path.join(UPLOAD_FOLDER, filename))
-
-        # ---------------- SAVE PRODUCT ----------------
-
+        # Save all products.
         user_id = session["user_id"]
 
-        with get_db() as db:
-            db.execute("""
-                INSERT INTO products
-                (
-                    user_id,
-                    seller_id,
-                    name,
-                    category,
-                    description,
-                    price,
-                    location,
-                    image,
-                    unit,
-                    sale_type,
-                    selling_type,
-                    stock_quantity,
-                    stock,
-                    wholesale_price,
-                    wholesale_min_quantity,
-                    min_wholesale_qty,
-                    pricing_method
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                user_id,
-                user_id,
-                name,
-                category,
-                description,
-                price,
-                location,
-                filename,
-                unit,
-                sale_type,
-                sale_type,
-                stock_quantity,
-                stock_quantity,
-                wholesale_price,
-                wholesale_min_quantity,
-                wholesale_min_quantity,
-                pricing_method
-            ))
+        try:
+            os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+            with get_db() as db:
+
+                for p in products_to_save:
+
+                    # Save image if provided.
+                    if p["filename"]:
+                        p["file"].save(
+                            os.path.join(
+                                UPLOAD_FOLDER,
+                                p["filename"]
+                            )
+                        )
+
+                    db.execute("""
+                        INSERT INTO products
+                        (
+                            user_id,
+                            seller_id,
+                            name,
+                            category,
+                            description,
+                            price,
+                            location,
+                            image,
+                            unit,
+                            sale_type,
+                            selling_type,
+                            stock_quantity,
+                            stock,
+                            wholesale_price,
+                            wholesale_min_quantity,
+                            min_wholesale_qty,
+                            pricing_method
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (
+                        user_id,
+                        user_id,
+                        p["name"],
+                        p["category"],
+                        p["description"],
+                        p["price"],
+                        p["location"],
+                        p["filename"],
+                        p["unit"],
+                        p["sale_type"],
+                        p["sale_type"],
+                        p["quantity"],
+                        p["quantity"],
+                        p["wholesale_price"],
+                        p["wholesale_minimum"],
+                        p["wholesale_minimum"],
+                        p["method"]
+                    ))
+
+        except (sqlite3.Error, OSError) as error:
+            flash("Could not save products: " + str(error))
+            return redirect(url_for("add_product"))
 
         flash(
-            f"Product added successfully! "
-            f"Unit price: {price:.2f} ETB. "
-            f"Total stock value: {total_stock_price:.2f} ETB."
+            f"{row_count} products published successfully! "
+            f"Total stock value: {total_value:,.2f} ETB."
         )
 
         return redirect(url_for("home"))
 
-    return page("Add Product", """
+    return page("Add Products", """
 
-    <div class="card add-product-card">
+    <div class="card" style="max-width:100%;">
 
-      <h2>Add Product / ዕቃ ያስገቡ</h2>
+      <h2>Add Multiple Products / ብዙ ዕቃዎችን ያስገቡ</h2>
 
-      <form method="POST" enctype="multipart/form-data">
+      <p>
+        Enter each product in one row.
+        Add more rows whenever needed.
+      </p>
 
-        <label>Product Name / የዕቃ ስም</label>
-        <input name="name" required placeholder="Flour, Sugar, Teff...">
+      <div style="overflow-x:auto;">
 
-        <label>Category / የዕቃ አይነት</label>
-        <select name="category" required>
-          <option value="">Select Category</option>
-          {% for c in categories %}
-            <option value="{{ c }}">{{ c }}</option>
-          {% endfor %}
-        </select>
+        <table id="productTable"
+               style="min-width:1250px;width:100%;">
 
-        <label>Unit / መለኪያ</label>
-        <select name="unit" required>
-          {% for u in units %}
-            <option value="{{ u }}">{{ u }}</option>
-          {% endfor %}
-        </select>
+          <thead>
+            <tr>
+              <th>No.</th>
+              <th>Product Name</th>
+              <th>Category</th>
+              <th>Unit</th>
+              <th>Selling Type</th>
+              <th>Pricing Method</th>
+              <th>Stock</th>
+              <th>Unit Price / Entered Price</th>
+              <th>Wholesale Price</th>
+              <th>Total Price</th>
+              <th>Location</th>
+              <th>Description</th>
+              <th>Photo</th>
+              <th>Action</th>
+            </tr>
+          </thead>
 
-        <label>Selling Type / የሽያጭ አይነት</label>
-        <select name="sale_type" id="saleType" required>
-          {% for t in sale_types %}
-            <option value="{{ t }}">{{ t }}</option>
-          {% endfor %}
-        </select>
+          <tbody id="productRows">
 
-        <label>Pricing Method / የዋጋ አስገባገብ ዘዴ</label>
-        <select name="pricing_method" id="pricingMethod">
-          <option value="per_unit">
-            Price per Unit / የአንድ መለኪያ ዋጋ
-          </option>
-          <option value="total_stock">
-            Total Stock Price / የጠቅላላ ዕቃ ዋጋ
-          </option>
-        </select>
+            <tr class="product-row">
 
-        <label>Available Stock / የዕቃ መጠን</label>
-        <input
-          type="number"
-          name="stock_quantity"
-          id="stockQuantity"
-          min="0.01"
-          step="0.01"
-          value="1"
-          required>
+              <td class="row-number">1</td>
 
-        <label id="priceLabel">Retail Price per Unit (ETB)</label>
-        <input
-          type="number"
-          name="price"
-          id="retailPrice"
-          min="0.01"
-          step="0.01"
-          required>
+              <td>
+                <input name="name[]"
+                       placeholder="Rice"
+                       required>
+              </td>
 
-        <div id="wholesaleFields" style="display:none">
+              <td>
+                <select name="category[]" required>
+                  <option value="">Select</option>
+                  {% for c in categories %}
+                    <option value="{{ c }}">{{ c }}</option>
+                  {% endfor %}
+                </select>
+              </td>
 
-          <h3>Wholesale Settings / የጅምላ ሽያጭ</h3>
+              <td>
+                <select name="unit[]" required>
+                  {% for u in units %}
+                    <option value="{{ u }}">{{ u }}</option>
+                  {% endfor %}
+                </select>
+              </td>
 
-          <label>Wholesale Price per Unit (ETB)</label>
-          <input
-            type="number"
-            name="wholesale_price"
-            id="wholesalePrice"
-            min="0"
-            step="0.01"
-            value="0">
+              <td>
+                <select name="sale_type[]" class="sale-type" required>
+                  {% for t in sale_types %}
+                    <option value="{{ t }}">{{ t }}</option>
+                  {% endfor %}
+                </select>
+              </td>
 
-          <label>Minimum Wholesale Quantity</label>
-          <input
-            type="number"
-            name="wholesale_min_quantity"
-            min="0.01"
-            step="0.01"
-            value="1">
+              <td>
+                <select name="pricing_method[]" class="pricing-method">
+                  <option value="per_unit">Per Unit</option>
+                  <option value="total_stock">Total Stock</option>
+                </select>
+              </td>
 
-        </div>
+              <td>
+                <input name="stock_quantity[]"
+                       class="stock-quantity"
+                       type="number"
+                       min="0.01"
+                       step="any"
+                       value="1"
+                       required>
+              </td>
 
-        <div class="card">
-          <h3>Automatic Price Preview / የዋጋ ስሌት</h3>
-          <p id="pricePreview">Enter quantity and price.</p>
-        </div>
+              <td>
+                <input name="price[]"
+                       class="entered-price"
+                       type="number"
+                       min="0.01"
+                       step="any"
+                       placeholder="Price"
+                       required>
+              </td>
 
-        <label>Location / አካባቢ</label>
-        <input name="location" placeholder="Addis Ababa, Bole..." required>
+              <td>
+                <input name="wholesale_price[]"
+                       class="wholesale-price"
+                       type="number"
+                       min="0"
+                       step="any"
+                       value="0">
+                <input name="wholesale_min_quantity[]"
+                       type="hidden"
+                       value="1">
+              </td>
 
-        <label>Description / መግለጫ</label>
-        <textarea name="description" rows="4"></textarea>
+              <td class="row-total">0.00 ETB</td>
 
-        <label>Product Photo / የዕቃ ፎቶ</label>
-        <input
-          type="file"
-          name="image"
-          accept=".jpg,.jpeg,.png,.webp">
+              <td>
+                <input name="location[]"
+                       placeholder="Addis Ababa"
+                       required>
+              </td>
 
-        <button class="publish-btn" type="submit">
-          Publish Product / ዕቃውን አስገባ
+              <td>
+                <textarea name="description[]"
+                          rows="2"
+                          placeholder="Description"></textarea>
+              </td>
+
+              <td>
+                <input name="image[]"
+                       type="file"
+                       accept=".jpg,.jpeg,.png,.webp">
+              </td>
+
+              <td>
+                <button type="button"
+                        class="btn-danger remove-row">
+                  Delete
+                </button>
+              </td>
+
+            </tr>
+
+          </tbody>
+
+        </table>
+
+      </div>
+
+      <div class="card" style="margin-top:15px;">
+
+        <h3>Price Summary / የዋጋ ማጠቃለያ</h3>
+
+        <table>
+          <tbody>
+            <tr>
+              <th>Total Products</th>
+              <td id="totalProducts">1</td>
+            </tr>
+
+            <tr>
+              <th>Total Stock Quantity</th>
+              <td id="totalStock">1</td>
+            </tr>
+
+            <tr>
+              <th>Grand Total Price</th>
+              <td id="grandTotal" class="price">
+                0.00 ETB
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+      </div>
+
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:15px;">
+
+        <button type="button"
+                id="addRow"
+                class="btn">
+          + Add Row / ዕቃ ጨምር
         </button>
 
-      </form>
+        <button type="submit"
+                form="multipleProductForm"
+                class="publish-btn">
+          Publish All Products / ሁሉንም ዕቃዎች አስገባ
+        </button>
+
+      </div>
+
     </div>
 
+    <form id="multipleProductForm"
+          method="POST"
+          enctype="multipart/form-data"
+          style="display:none;">
+    </form>
+
     <script>
-    const saleType = document.getElementById("saleType");
-    const pricingMethod = document.getElementById("pricingMethod");
-    const stockQuantity = document.getElementById("stockQuantity");
-    const retailPrice = document.getElementById("retailPrice");
-    const wholesaleFields = document.getElementById("wholesaleFields");
-    const pricePreview = document.getElementById("pricePreview");
-    const priceLabel = document.getElementById("priceLabel");
 
-    function updateProductPreview() {
+    const table = document.getElementById("productTable");
+    const rows = document.getElementById("productRows");
+    const form = document.getElementById("multipleProductForm");
 
-        const type = saleType.value;
-        const method = pricingMethod.value;
+    // Move all table inputs into the actual submission form.
+    form.appendChild(table);
 
-        wholesaleFields.style.display =
-            (type.includes("Wholesale") || type.includes("Both"))
-            ? "block" : "none";
-
-        priceLabel.textContent =
-            method === "total_stock"
-            ? "Total Price for All Stock (ETB)"
-            : "Retail Price per Unit (ETB)";
-
-        const quantity = parseFloat(stockQuantity.value);
-        const enteredPrice = parseFloat(retailPrice.value);
-
-        if (quantity > 0 && enteredPrice > 0) {
-
-            const unitPrice = method === "total_stock"
-                ? enteredPrice / quantity
-                : enteredPrice;
-
-            const wholeItemPrice = unitPrice * quantity;
-
-            pricePreview.innerHTML =
-                "<b>Unit Price:</b> " +
-                unitPrice.toFixed(2) + " ETB / unit<br>" +
-
-                "<b>Whole Item Price:</b> " +
-                wholeItemPrice.toFixed(2) + " ETB<br>" +
-
-                "<b>Total Stock Value:</b> " +
-                wholeItemPrice.toFixed(2) + " ETB";
-
-        } else {
-            pricePreview.textContent = "Enter quantity and price.";
-        }
+    function formatMoney(value) {
+        return Number(value || 0).toLocaleString(
+            "en-US",
+            {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+            }
+        ) + " ETB";
     }
 
-    saleType.addEventListener("change", updateProductPreview);
-    pricingMethod.addEventListener("change", updateProductPreview);
-    stockQuantity.addEventListener("input", updateProductPreview);
-    retailPrice.addEventListener("input", updateProductPreview);
+    function updateTable() {
 
-    updateProductPreview();
+        let grandTotal = 0;
+        let totalStock = 0;
+
+        const allRows = rows.querySelectorAll(".product-row");
+
+        allRows.forEach((row, index) => {
+
+            row.querySelector(".row-number").textContent = index + 1;
+
+            const quantity = parseFloat(
+                row.querySelector(".stock-quantity").value
+            ) || 0;
+
+            const enteredPrice = parseFloat(
+                row.querySelector(".entered-price").value
+            ) || 0;
+
+            const method = row.querySelector(".pricing-method").value;
+
+            const unitPrice = method === "total_stock"
+                ? (quantity > 0 ? enteredPrice / quantity : 0)
+                : enteredPrice;
+
+            const total = quantity * unitPrice;
+
+            row.querySelector(".row-total").textContent =
+                formatMoney(total);
+
+            grandTotal += total;
+            totalStock += quantity;
+
+            const saleType = row.querySelector(".sale-type").value;
+
+            const wholesaleInput =
+                row.querySelector(".wholesale-price");
+
+            const needsWholesale =
+                saleType.includes("Wholesale") ||
+                saleType.includes("Both");
+
+            wholesaleInput.required = needsWholesale;
+            wholesaleInput.disabled = !needsWholesale;
+
+            if (!needsWholesale) {
+                wholesaleInput.value = "0";
+            }
+        });
+
+        document.getElementById("totalProducts").textContent =
+            allRows.length;
+
+        document.getElementById("totalStock").textContent =
+            totalStock.toLocaleString("en-US");
+
+        document.getElementById("grandTotal").textContent =
+            formatMoney(grandTotal);
+    }
+
+    document.getElementById("addRow").addEventListener("click", function() {
+
+        const firstRow = rows.querySelector(".product-row");
+        const newRow = firstRow.cloneNode(true);
+
+        newRow.querySelectorAll("input").forEach(input => {
+
+            if (input.type === "file") {
+                input.value = "";
+            } else if (input.name === "stock_quantity[]") {
+                input.value = "1";
+            } else if (input.name === "wholesale_price[]") {
+                input.value = "0";
+            } else if (input.name === "wholesale_min_quantity[]") {
+                input.value = "1";
+            } else {
+                input.value = "";
+            }
+        });
+
+        newRow.querySelectorAll("select").forEach(select => {
+            select.selectedIndex = 0;
+        });
+
+        newRow.querySelector("textarea").value = "";
+        newRow.querySelector(".row-total").textContent = "0.00 ETB";
+
+        rows.appendChild(newRow);
+
+        updateTable();
+    });
+
+    rows.addEventListener("click", function(event) {
+
+        if (event.target.classList.contains("remove-row")) {
+
+            const allRows = rows.querySelectorAll(".product-row");
+
+            if (allRows.length <= 1) {
+                alert("At least one product row is required.");
+                return;
+            }
+
+            event.target.closest(".product-row").remove();
+
+            updateTable();
+        }
+    });
+
+    rows.addEventListener("input", updateTable);
+    rows.addEventListener("change", updateTable);
+
+    form.addEventListener("submit", function(event) {
+
+        const allRows = rows.querySelectorAll(".product-row");
+
+        if (allRows.length === 0) {
+            event.preventDefault();
+            alert("Please add a product.");
+        }
+
+    });
+
+    updateTable();
+
     </script>
 
     """,
