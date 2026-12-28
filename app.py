@@ -34,6 +34,7 @@ PRODUCT_UNITS = ["Piece", "kg", "gram", "quintal", "ton", "liter", "ml",
 SALE_TYPES = ["Retail / ችርቻሮ", "Wholesale / ጅምላ", "Both / ሁለቱም"]
 
 
+
 # ---------------- DATABASE ----------------
 
 def get_db():
@@ -45,7 +46,9 @@ def get_db():
 def add_column_if_missing(conn, table, column, definition):
     columns = [
         row["name"]
-        for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+        for row in conn.execute(
+            f"PRAGMA table_info({table})"
+        ).fetchall()
     ]
 
     if column not in columns:
@@ -55,9 +58,11 @@ def add_column_if_missing(conn, table, column, definition):
 
 
 def init_db():
+
     with get_db() as conn:
 
         # ---------------- USERS ----------------
+
         conn.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -70,11 +75,22 @@ def init_db():
             )
         """)
 
-        add_column_if_missing(conn, "users", "name", "TEXT")
-        add_column_if_missing(conn, "users", "email", "TEXT")
-        add_column_if_missing(conn, "users", "phone", "TEXT")
+        user_columns = {
+            "username": "TEXT",
+            "name": "TEXT",
+            "email": "TEXT",
+            "phone": "TEXT",
+            "password": "TEXT",
+            "created_at": "TEXT"
+        }
+
+        for column, definition in user_columns.items():
+            add_column_if_missing(
+                conn, "users", column, definition
+            )
 
         # ---------------- PRODUCTS ----------------
+
         conn.execute("""
             CREATE TABLE IF NOT EXISTS products (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -125,47 +141,111 @@ def init_db():
         }
 
         for column, definition in product_columns.items():
-            add_column_if_missing(conn, "products", column, definition)
+            add_column_if_missing(
+                conn, "products", column, definition
+            )
 
-        # የቀድሞውን መረጃ ከአሮጌ Columns ወደ አዲሶቹ ማስተላለፍ
+        # Migrate seller IDs without deleting old data.
         conn.execute("""
             UPDATE products
             SET user_id = seller_id
-            WHERE user_id IS NULL AND seller_id IS NOT NULL
+            WHERE user_id IS NULL
+              AND seller_id IS NOT NULL
         """)
 
         conn.execute("""
             UPDATE products
             SET seller_id = user_id
-            WHERE seller_id IS NULL AND user_id IS NOT NULL
+            WHERE seller_id IS NULL
+              AND user_id IS NOT NULL
         """)
 
+        # Synchronize old and new stock columns.
         conn.execute("""
             UPDATE products
             SET stock_quantity = stock
-            WHERE stock_quantity = 0 AND stock != 0
+            WHERE COALESCE(stock_quantity, 0) = 0
+              AND COALESCE(stock, 0) > 0
         """)
 
         conn.execute("""
             UPDATE products
             SET stock = stock_quantity
-            WHERE stock = 0 AND stock_quantity != 0
+            WHERE COALESCE(stock, 0) = 0
+              AND COALESCE(stock_quantity, 0) > 0
         """)
 
+        # Migrate old sale type values.
         conn.execute("""
             UPDATE products
             SET sale_type = selling_type
-            WHERE sale_type IS NULL OR sale_type = ''
+            WHERE selling_type IS NOT NULL
+              AND selling_type != ''
+              AND (
+                  sale_type IS NULL
+                  OR sale_type = ''
+                  OR (
+                      sale_type = 'Retail'
+                      AND selling_type != 'Retail'
+                  )
+              )
         """)
 
         conn.execute("""
             UPDATE products
+            SET selling_type = sale_type
+            WHERE sale_type IS NOT NULL
+              AND sale_type != ''
+              AND (
+                  selling_type IS NULL
+                  OR selling_type = ''
+              )
+        """)
+
+        # Migrate wholesale minimum quantity.
+        conn.execute("""
+            UPDATE products
             SET wholesale_min_quantity = min_wholesale_qty
-            WHERE wholesale_min_quantity IS NULL
-               OR wholesale_min_quantity = 1
+            WHERE min_wholesale_qty IS NOT NULL
+              AND min_wholesale_qty > 0
+              AND (
+                  wholesale_min_quantity IS NULL
+                  OR wholesale_min_quantity <= 1
+              )
+        """)
+
+        conn.execute("""
+            UPDATE products
+            SET min_wholesale_qty = wholesale_min_quantity
+            WHERE wholesale_min_quantity IS NOT NULL
+              AND wholesale_min_quantity > 0
+              AND (
+                  min_wholesale_qty IS NULL
+                  OR min_wholesale_qty <= 1
+              )
+        """)
+
+        # Normalize missing product values.
+        conn.execute("""
+            UPDATE products
+            SET status = 'Active'
+            WHERE status IS NULL OR status = ''
+        """)
+
+        conn.execute("""
+            UPDATE products
+            SET stock = 0
+            WHERE stock IS NULL
+        """)
+
+        conn.execute("""
+            UPDATE products
+            SET stock_quantity = 0
+            WHERE stock_quantity IS NULL
         """)
 
         # ---------------- ORDERS ----------------
+
         conn.execute("""
             CREATE TABLE IF NOT EXISTS orders (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -204,29 +284,76 @@ def init_db():
         }
 
         for column, definition in order_columns.items():
-            add_column_if_missing(conn, "orders", column, definition)
+            add_column_if_missing(
+                conn, "orders", column, definition
+            )
 
+        # Synchronize old and new total columns.
         conn.execute("""
             UPDATE orders
             SET total_amount = total_price
-            WHERE total_amount = 0 AND total_price != 0
+            WHERE COALESCE(total_amount, 0) = 0
+              AND COALESCE(total_price, 0) > 0
         """)
 
         conn.execute("""
             UPDATE orders
             SET total_price = total_amount
-            WHERE total_price = 0 AND total_amount != 0
+            WHERE COALESCE(total_price, 0) = 0
+              AND COALESCE(total_amount, 0) > 0
+        """)
+
+        # Restore missing order numbers for old orders.
+        conn.execute("""
+            UPDATE orders
+            SET order_number = 'ORD-' || printf('%06d', id)
+            WHERE order_number IS NULL
+               OR order_number = ''
+        """)
+
+        conn.execute("""
+            UPDATE orders
+            SET status = 'Pending'
+            WHERE status IS NULL OR status = ''
+        """)
+
+        conn.execute("""
+            UPDATE orders
+            SET stock_returned = 0
+            WHERE stock_returned IS NULL
+        """)
+
+        conn.execute("""
+            UPDATE orders
+            SET quantity = 1
+            WHERE quantity IS NULL OR quantity <= 0
         """)
 
         # ---------------- INDEXES ----------------
+
         conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_orders_order_number
             ON orders(order_number)
         """)
 
         conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_orders_buyer_id
+            ON orders(buyer_id)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_orders_seller_id
+            ON orders(seller_id)
+        """)
+
+        conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_products_user_id
             ON products(user_id)
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_products_seller_id
+            ON products(seller_id)
         """)
 
         conn.commit()
@@ -687,7 +814,11 @@ def home():
         # All available products price summary
         summary_products = db.execute("""
             SELECT id, name, unit, price,
-                   COALESCE(stock_quantity, stock, 0) AS available_stock
+                  COALESCE(
+    NULLIF(stock_quantity, 0),
+    stock,
+    0
+) AS available_stock
             FROM products
             WHERE status IN ('Available', 'Active')
             ORDER BY id ASC
@@ -1129,8 +1260,9 @@ def add_product():
             safe_name = secure_filename(file.filename)
             filename = str(uuid.uuid4()) + "_" + safe_name
 
-            file.save(os.path.join(UPLOAD_FOLDER, filename))
+            os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
+file.save(os.path.join(UPLOAD_FOLDER, filename))
         # ---------------- SAVE PRODUCT ----------------
 
         user_id = session["user_id"]
@@ -1359,7 +1491,8 @@ def add_product():
     sale_types=SALE_TYPES
     )
 
-    # ---------------- SHOPPING CART ----------------
+    
+# ---------------- SHOPPING CART ----------------
 
 @app.route("/add-to-cart/<int:product_id>", methods=["POST"])
 @login_required
@@ -1367,16 +1500,23 @@ def add_to_cart(product_id):
 
     with get_db() as db:
         product = db.execute("""
-            SELECT id, name, stock_quantity, status, user_id
+            SELECT *,
+                   COALESCE(
+                       NULLIF(stock_quantity, 0),
+                       stock,
+                       0
+                   ) AS available_stock,
+                   COALESCE(user_id, seller_id) AS actual_seller_id
             FROM products
             WHERE id = ?
+              AND status IN ('Available', 'Active')
         """, (product_id,)).fetchone()
 
-    if not product or product["status"] != "Available":
-        flash("Product is unavailable.")
+    if not product or product["available_stock"] <= 0:
+        flash("Product is unavailable or out of stock.")
         return redirect(url_for("home"))
 
-    if product["user_id"] == session["user_id"]:
+    if product["actual_seller_id"] == session["user_id"]:
         flash("You cannot buy your own product.")
         return redirect(url_for("product_detail", product_id=product_id))
 
@@ -1384,16 +1524,15 @@ def add_to_cart(product_id):
         quantity = float(request.form.get("quantity", "1"))
         if quantity <= 0:
             raise ValueError()
-    except ValueError:
+    except (ValueError, TypeError):
         flash("Enter a valid quantity.")
         return redirect(url_for("product_detail", product_id=product_id))
 
     cart = session.get("cart", {})
     key = str(product_id)
-
     new_quantity = float(cart.get(key, 0)) + quantity
 
-    if new_quantity > product["stock_quantity"]:
+    if new_quantity > product["available_stock"]:
         flash("Quantity exceeds available stock.")
         return redirect(url_for("product_detail", product_id=product_id))
 
@@ -1417,27 +1556,38 @@ def cart():
         for product_id, quantity in cart_data.items():
 
             p = db.execute("""
-                SELECT * FROM products
-                WHERE id = ? AND status = 'Available'
+                SELECT *,
+                       COALESCE(
+                           NULLIF(stock_quantity, 0),
+                           stock,
+                           0
+                       ) AS available_stock,
+                       COALESCE(user_id, seller_id) AS actual_seller_id
+                FROM products
+                WHERE id = ?
+                  AND status IN ('Available', 'Active')
             """, (int(product_id),)).fetchone()
 
-            if not p:
+            if not p or p["available_stock"] <= 0:
+                continue
+
+            if p["actual_seller_id"] == session["user_id"]:
                 continue
 
             quantity = float(quantity)
 
-            if quantity > p["stock_quantity"]:
-                quantity = p["stock_quantity"]
+            if quantity > p["available_stock"]:
+                quantity = p["available_stock"]
 
-            sale_type = p["sale_type"] or ""
+            sale_type = p["sale_type"] or p["selling_type"] or "Retail"
+            minimum_qty = p["wholesale_min_quantity"] or p["min_wholesale_qty"] or 1
 
             if "Wholesale" in sale_type and "Both" not in sale_type:
                 unit_price = p["wholesale_price"] or p["price"]
-            elif (
-                "Both" in sale_type
-                and quantity >= p["wholesale_min_quantity"]
-            ):
+
+            elif "Both" in sale_type and quantity >= minimum_qty:
                 unit_price = p["wholesale_price"] or p["price"]
+
             else:
                 unit_price = p["price"]
 
@@ -1448,9 +1598,9 @@ def cart():
                 "id": p["id"],
                 "name": p["name"],
                 "code": p["product_code"] or f"{p['id']:03d}",
-                "unit": p["unit"],
+                "unit": p["unit"] or "Piece",
                 "quantity": quantity,
-                "stock": p["stock_quantity"],
+                "stock": p["available_stock"],
                 "unit_price": unit_price,
                 "total": total
             })
@@ -1471,6 +1621,7 @@ def cart():
             <th>Action</th>
           </tr>
         </thead>
+
         <tbody>
         {% for item in items %}
           <tr>
@@ -1482,14 +1633,19 @@ def cart():
             <td>
               <form method="POST"
                     action="/remove-from-cart/{{ item.id }}">
-                <button style="background:#b42318">Remove</button>
+                <button type="submit" style="background:#b42318">
+                  Remove
+                </button>
               </form>
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="6">Your cart is empty.</td></tr>
+          <tr>
+            <td colspan="6">Your cart is empty.</td>
+          </tr>
         {% endfor %}
         </tbody>
+
         <tfoot>
           <tr>
             <td colspan="4">GRAND TOTAL</td>
@@ -1507,9 +1663,9 @@ def cart():
 
       {% if items %}
         <form method="POST" action="/checkout">
-          <label>Message to Seller</label>
+          <label>Message to Sellers</label>
           <textarea name="message"></textarea>
-          <button class="publish-btn">
+          <button class="publish-btn" type="submit">
             Place All Orders / ሁሉንም አዝዝ
           </button>
         </form>
@@ -1530,6 +1686,172 @@ def remove_from_cart(product_id):
 
     flash("Product removed from cart.")
     return redirect(url_for("cart"))
+
+
+# ---------------- CHECKOUT ALL CART ITEMS ----------------
+
+@app.route("/checkout", methods=["POST"])
+@login_required
+def checkout():
+
+    cart_data = session.get("cart", {})
+
+    if not cart_data:
+        flash("Your shopping cart is empty.")
+        return redirect(url_for("cart"))
+
+    message = request.form.get("message", "").strip()
+    order_numbers = []
+
+    stock_expression = """
+        CASE
+            WHEN COALESCE(stock_quantity, 0) > 0
+            THEN stock_quantity
+            ELSE COALESCE(stock, 0)
+        END
+    """
+
+    try:
+        with get_db() as db:
+
+            buyer = db.execute("""
+                SELECT id, name, phone
+                FROM users
+                WHERE id = ?
+            """, (session["user_id"],)).fetchone()
+
+            if not buyer:
+                flash("Please login again.")
+                return redirect(url_for("login"))
+
+            for product_id, cart_quantity in cart_data.items():
+
+                quantity = float(cart_quantity)
+
+                if quantity <= 0:
+                    raise ValueError("Invalid product quantity.")
+
+                p = db.execute("""
+                    SELECT *,
+                           COALESCE(user_id, seller_id) AS actual_seller_id,
+                           COALESCE(
+                               NULLIF(stock_quantity, 0),
+                               stock,
+                               0
+                           ) AS available_stock
+                    FROM products
+                    WHERE id = ?
+                      AND status IN ('Available', 'Active')
+                """, (int(product_id),)).fetchone()
+
+                if not p:
+                    raise ValueError(
+                        "One of your cart products is unavailable."
+                    )
+
+                if p["actual_seller_id"] == session["user_id"]:
+                    raise ValueError(
+                        "You cannot order your own product."
+                    )
+
+                if quantity > p["available_stock"]:
+                    raise ValueError(
+                        p["name"] + " does not have enough stock."
+                    )
+
+                sale_type = p["sale_type"] or p["selling_type"] or "Retail"
+                minimum_qty = (
+                    p["wholesale_min_quantity"]
+                    or p["min_wholesale_qty"]
+                    or 1
+                )
+
+                if "Wholesale" in sale_type and "Both" not in sale_type:
+                    unit_price = p["wholesale_price"] or p["price"]
+
+                elif "Both" in sale_type and quantity >= minimum_qty:
+                    unit_price = p["wholesale_price"] or p["price"]
+
+                else:
+                    unit_price = p["price"]
+
+                total_price = unit_price * quantity
+
+                # Reduce both stock columns together.
+                result = db.execute(f"""
+                    UPDATE products
+                    SET stock_quantity = ({stock_expression}) - ?,
+                        stock = ({stock_expression}) - ?
+                    WHERE id = ?
+                      AND status IN ('Available', 'Active')
+                      AND ({stock_expression}) >= ?
+                """, (
+                    quantity,
+                    quantity,
+                    int(product_id),
+                    quantity
+                ))
+
+                if result.rowcount != 1:
+                    raise ValueError(
+                        "Stock changed. Please check your cart again."
+                    )
+
+                order_cursor = db.execute("""
+                    INSERT INTO orders
+                    (
+                        product_id,
+                        buyer_id,
+                        seller_id,
+                        quantity,
+                        unit_price,
+                        total_price,
+                        total_amount,
+                        message,
+                        buyer_name,
+                        buyer_phone,
+                        status,
+                        stock_returned
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 0)
+                """, (
+                    int(product_id),
+                    session["user_id"],
+                    p["actual_seller_id"],
+                    quantity,
+                    unit_price,
+                    total_price,
+                    total_price,
+                    message,
+                    buyer["name"],
+                    buyer["phone"]
+                ))
+
+                order_id = order_cursor.lastrowid
+                order_number = f"ORD-{order_id:06d}"
+
+                db.execute("""
+                    UPDATE orders
+                    SET order_number = ?
+                    WHERE id = ?
+                """, (order_number, order_id))
+
+                order_numbers.append(order_number)
+
+        # Clear cart only after all orders succeed.
+        session["cart"] = {}
+        session.modified = True
+
+        flash(
+            "Orders submitted successfully: "
+            + ", ".join(order_numbers)
+        )
+
+        return redirect(url_for("my_orders"))
+
+    except (ValueError, TypeError, sqlite3.Error) as error:
+        flash("Checkout failed: " + str(error))
+        return redirect(url_for("cart"))
 
 
 
@@ -1678,14 +2000,23 @@ def place_order(product_id):
 
     with get_db() as db:
         p = db.execute("""
-            SELECT * FROM products
-            WHERE id=? AND status='Available'
+            SELECT *,
+                   COALESCE(user_id, seller_id) AS actual_seller_id,
+                   COALESCE(
+                       NULLIF(stock_quantity, 0),
+                       stock,
+                       0
+                   ) AS available_stock
+            FROM products
+            WHERE id = ?
+              AND status IN ('Available', 'Active')
         """, (product_id,)).fetchone()
 
-    if not p:
-        return "Product unavailable", 404
+    if not p or p["available_stock"] <= 0:
+        flash("Product unavailable or out of stock.")
+        return redirect(url_for("home"))
 
-    if p["user_id"] == session["user_id"]:
+    if p["actual_seller_id"] == session["user_id"]:
         flash("You cannot order your own product.")
         return redirect(url_for("home"))
 
@@ -1696,20 +2027,24 @@ def place_order(product_id):
         try:
             quantity = float(request.form.get("quantity", "1"))
 
-            if quantity <= 0 or quantity > p["stock_quantity"]:
+            if quantity <= 0 or quantity > p["available_stock"]:
                 raise ValueError()
 
         except (ValueError, TypeError):
             flash("Enter a valid quantity within available stock.")
             return redirect(url_for("place_order", product_id=product_id))
 
-        sale_type = p["sale_type"] or "Retail / ችርቻሮ"
+        sale_type = p["sale_type"] or p["selling_type"] or "Retail"
+        wholesale_minimum = (
+            p["wholesale_min_quantity"]
+            or p["min_wholesale_qty"]
+            or 1
+        )
 
-        # Select the correct price
         if "Wholesale" in sale_type and "Both" not in sale_type:
             unit_price = p["wholesale_price"] or p["price"]
 
-        elif "Both" in sale_type and quantity >= p["wholesale_min_quantity"]:
+        elif "Both" in sale_type and quantity >= wholesale_minimum:
             unit_price = p["wholesale_price"] or p["price"]
 
         else:
@@ -1717,59 +2052,93 @@ def place_order(product_id):
 
         total_price = unit_price * quantity
 
-        with get_db() as db:
+        stock_expression = """
+            CASE
+                WHEN COALESCE(stock_quantity, 0) > 0
+                THEN stock_quantity
+                ELSE COALESCE(stock, 0)
+            END
+        """
 
-            # Reduce stock only if enough stock remains
-            result = db.execute("""
-                UPDATE products
-                SET stock_quantity = stock_quantity - ?
-                WHERE id = ?
-                AND status = 'Available'
-                AND stock_quantity >= ?
-            """, (quantity, product_id, quantity))
+        try:
+            with get_db() as db:
 
-            if result.rowcount != 1:
-                flash("Not enough stock available.")
-                return redirect(url_for("home"))
+                buyer = db.execute("""
+                    SELECT id, name, phone
+                    FROM users
+                    WHERE id = ?
+                """, (session["user_id"],)).fetchone()
 
-            buyer = db.execute(
-                "SELECT name, phone FROM users WHERE id = ?",
-                (session["user_id"],)
-            ).fetchone()
+                if not buyer:
+                    flash("Please login again.")
+                    return redirect(url_for("login"))
 
-            order_cursor = db.execute("""
-                INSERT INTO orders
-                (
-                    product_id, buyer_id, seller_id,
-                    quantity, message, unit_price,
-                    buyer_name, buyer_phone, total_amount
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                product_id,
-                session["user_id"],
-                p["user_id"],
-                quantity,
-                message,
-                unit_price,
-                buyer["name"],
-                buyer["phone"],
-                total_price
-            ))
-            order_id = order_cursor.lastrowid
-            order_number = f"ORD-{order_id:06d}"
-            db.execute(
-                "UPDATE orders SET order_number = ? WHERE id = ?",
-                (order_number, order_id)
+                # Reduce both stock columns safely.
+                result = db.execute(f"""
+                    UPDATE products
+                    SET stock_quantity = ({stock_expression}) - ?,
+                        stock = ({stock_expression}) - ?
+                    WHERE id = ?
+                      AND status IN ('Available', 'Active')
+                      AND ({stock_expression}) >= ?
+                """, (
+                    quantity,
+                    quantity,
+                    product_id,
+                    quantity
+                ))
+
+                if result.rowcount != 1:
+                    raise ValueError("Not enough stock available. Please try again.")
+
+                order_cursor = db.execute("""
+                    INSERT INTO orders
+                    (
+                        product_id,
+                        buyer_id,
+                        seller_id,
+                        quantity,
+                        message,
+                        unit_price,
+                        total_price,
+                        total_amount,
+                        buyer_name,
+                        buyer_phone,
+                        status,
+                        stock_returned
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 0)
+                """, (
+                    product_id,
+                    session["user_id"],
+                    p["actual_seller_id"],
+                    quantity,
+                    message,
+                    unit_price,
+                    total_price,
+                    total_price,
+                    buyer["name"],
+                    buyer["phone"]
+                ))
+
+                order_id = order_cursor.lastrowid
+                order_number = f"ORD-{order_id:06d}"
+
+                db.execute("""
+                    UPDATE orders
+                    SET order_number = ?
+                    WHERE id = ?
+                """, (order_number, order_id))
+
+            flash(
+                "Order " + order_number + " submitted! Total: "
+                + format(total_price, ",.2f") + " ETB"
             )
+            return redirect(url_for("my_orders"))
 
-        flash(
-            "Order " + order_number + " submitted! Total: "
-            + format(total_price, ",.2f")
-            + " ETB"
-        )
-
-        return redirect(url_for("my_orders"))
+        except (ValueError, TypeError, sqlite3.Error) as error:
+            flash("Order failed: " + str(error))
+            return redirect(url_for("place_order", product_id=product_id))
 
     return page("Place Order", """
     <div class="card">
@@ -1779,23 +2148,25 @@ def place_order(product_id):
       <h3>{{ p.name }}</h3>
 
       <p>Unit Price:
-        <b>{{ "{:,.2f}".format(p.price) }} ETB / {{ p.unit or "Piece" }}</b>
+        <b>{{ "{:,.2f}".format(p.price or 0) }} ETB / {{ p.unit or "Piece" }}</b>
       </p>
+
       <p>Whole Item Price (all available stock):
-        <b>{{ "{:,.2f}".format((p.price or 0) * (p.stock_quantity or 0)) }} ETB</b>
+        <b>{{ "{:,.2f}".format((p.price or 0) * (p.available_stock or 0)) }} ETB</b>
       </p>
 
       {% if p.wholesale_price and p.wholesale_price > 0 %}
         <p>Wholesale price:
-          <b>{{ "{:,.2f}".format(p.wholesale_price) }} ETB / {{ p.unit }}</b>
+          <b>{{ "{:,.2f}".format(p.wholesale_price) }} ETB / {{ p.unit or "Piece" }}</b>
         </p>
         <p>Minimum wholesale quantity:
-          {{ p.wholesale_min_quantity }} {{ p.unit }}
+          {{ p.wholesale_min_quantity or p.min_wholesale_qty or 1 }}
+          {{ p.unit or "Piece" }}
         </p>
       {% endif %}
 
       <p>Available stock:
-        <b>{{ p.stock_quantity }} {{ p.unit }}</b>
+        <b>{{ p.available_stock }} {{ p.unit or "Piece" }}</b>
       </p>
 
       <form method="POST">
@@ -1807,7 +2178,7 @@ def place_order(product_id):
           name="quantity"
           id="orderQuantity"
           min="0.01"
-          max="{{ p.stock_quantity }}"
+          max="{{ p.available_stock }}"
           step="0.01"
           value="1"
           required>
@@ -1828,20 +2199,24 @@ def place_order(product_id):
     const quantityInput = document.getElementById("orderQuantity");
     const totalDisplay = document.getElementById("orderTotal");
 
-    const retailPrice = {{ p.price|tojson }};
-    const wholesalePrice = {{ p.wholesale_price|default(0)|tojson }};
-    const minimumWholesale = {{ p.wholesale_min_quantity|default(1)|tojson }};
-    const saleType = {{ (p.sale_type or "")|tojson }};
+    const retailPrice = {{ (p.price or 0)|tojson }};
+    const wholesalePrice = {{ (p.wholesale_price or 0)|tojson }};
+    const minimumWholesale = {{
+        (p.wholesale_min_quantity or p.min_wholesale_qty or 1)|tojson
+    }};
+    const saleType = {{
+        (p.sale_type or p.selling_type or "Retail")|tojson
+    }};
     const unit = {{ (p.unit or "Piece")|tojson }};
 
     function calculateOrder() {
 
         const quantity = parseFloat(quantityInput.value);
-
         let price = retailPrice;
 
         if (saleType.includes("Wholesale") && !saleType.includes("Both")) {
             price = wholesalePrice > 0 ? wholesalePrice : retailPrice;
+
         } else if (
             saleType.includes("Both") &&
             quantity >= minimumWholesale
@@ -1861,8 +2236,8 @@ def place_order(product_id):
     quantityInput.addEventListener("input", calculateOrder);
     calculateOrder();
     </script>
-
     """, p=p)
+
 
 # ---------------- BUYER ORDERS ----------------
 
@@ -1878,8 +2253,8 @@ def my_orders():
                    products.unit,
                    users.name AS seller_name
             FROM orders
-            JOIN products ON orders.product_id = products.id
-            JOIN users ON orders.seller_id = users.id
+            LEFT JOIN products ON orders.product_id = products.id
+            LEFT JOIN users ON orders.seller_id = users.id
             WHERE orders.buyer_id = ?
             ORDER BY orders.id DESC
         """, (session["user_id"],)).fetchall()
@@ -1887,23 +2262,39 @@ def my_orders():
     return page("My Orders", """
     <div class="card">
       <h2>My Orders / የእኔ ትዕዛዞች</h2>
+
       {% for o in orders %}
-        {% set unit_price = o.unit_price if o.unit_price and o.unit_price > 0 else o.product_price %}
+        {% set unit_price = o.unit_price if o.unit_price and o.unit_price > 0 else (o.product_price or 0) %}
         <hr>
-        <h3>{{ o.product_name }}</h3>
-        <p><b>Order Number:</b> {{ o.order_number or ("ORD-%06d"|format(o.id)) }}</p>
+
+        <h3>{{ o.product_name or "Product no longer available" }}</h3>
+
+        <p><b>Order Number:</b>
+          {{ o.order_number or ("ORD-%06d"|format(o.id)) }}
+        </p>
+
         <p><b>Order Date:</b> {{ o.created_at }}</p>
-        <p>Seller: {{ o.seller_name }}</p>
+        <p>Seller: {{ o.seller_name or "Seller unavailable" }}</p>
         <p>Quantity: {{ o.quantity }} {{ o.unit or "Piece" }}</p>
         <p>Unit Price: {{ "{:,.2f}".format(unit_price) }} ETB</p>
-        <p><b>Order Total: {{ "{:,.2f}".format(o.total_amount if o.total_amount and o.total_amount > 0 else unit_price * o.quantity) }} ETB</b></p>
+
+        <p><b>Order Total:
+          {{ "{:,.2f}".format(o.total_amount if o.total_amount and o.total_amount > 0 else (o.total_price if o.total_price and o.total_price > 0 else unit_price * o.quantity)) }}
+          ETB
+        </b></p>
+
         <p>Status: <b>{{ o.status }}</b></p>
+
         {% if o.status == 'Pending' %}
-          <form method="POST" action="/cancel-order/{{ o.id }}"
+          <form method="POST"
+                action="/cancel-order/{{ o.id }}"
                 onsubmit="return confirm('Cancel this order?');">
-            <button type="submit" style="background:#b42318">Cancel Order</button>
+            <button type="submit" style="background:#b42318">
+              Cancel Order
+            </button>
           </form>
         {% endif %}
+
       {% else %}
         <p>No orders yet.</p>
       {% endfor %}
@@ -1911,10 +2302,14 @@ def my_orders():
     """, orders=orders)
 
 
+# ---------------- CANCEL ORDER ----------------
+
 @app.route("/cancel-order/<int:order_id>", methods=["POST"])
 @login_required
 def cancel_order(order_id):
+
     with get_db() as db:
+
         order = db.execute("""
             SELECT id, product_id, quantity, status, stock_returned
             FROM orders
@@ -1929,20 +2324,52 @@ def cancel_order(order_id):
             flash("Only Pending orders can be cancelled by the customer.")
             return redirect(url_for("my_orders"))
 
-        db.execute(
-            "UPDATE orders SET status='Cancelled' WHERE id=? AND buyer_id=?",
-            (order_id, session["user_id"])
-        )
+        # Change status only if it is still Pending.
+        result = db.execute("""
+            UPDATE orders
+            SET status = 'Cancelled'
+            WHERE id = ?
+              AND buyer_id = ?
+              AND status = 'Pending'
+        """, (order_id, session["user_id"]))
+
+        if result.rowcount != 1:
+            flash("This order has already been updated.")
+            return redirect(url_for("my_orders"))
+
         if not order["stock_returned"]:
+
+           db.execute("""
+    UPDATE products
+    SET
+        stock_quantity = (
+            CASE
+                WHEN COALESCE(stock_quantity, 0) > 0
+                THEN stock_quantity
+                ELSE COALESCE(stock, 0)
+            END
+        ) + ?,
+
+        stock = (
+            CASE
+                WHEN COALESCE(stock_quantity, 0) > 0
+                THEN stock_quantity
+                ELSE COALESCE(stock, 0)
+            END
+        ) + ?
+
+    WHERE id = ?
+""", (
+    order["quantity"],
+    order["quantity"],
+    order["product_id"]
+))
+
             db.execute("""
-                UPDATE products
-                SET stock_quantity = COALESCE(stock_quantity, 0) + ?
+                UPDATE orders
+                SET stock_returned = 1
                 WHERE id = ?
-            """, (order["quantity"], order["product_id"]))
-            db.execute(
-                "UPDATE orders SET stock_returned=1 WHERE id=?",
-                (order_id,)
-            )
+            """, (order_id,))
 
     flash("Order cancelled and stock returned.")
     return redirect(url_for("my_orders"))
@@ -1963,8 +2390,8 @@ def seller_orders():
                    COALESCE(orders.buyer_name, users.name) AS buyer_name,
                    COALESCE(orders.buyer_phone, users.phone) AS buyer_phone
             FROM orders
-            JOIN products ON orders.product_id = products.id
-            JOIN users ON orders.buyer_id = users.id
+            LEFT JOIN products ON orders.product_id = products.id
+            LEFT JOIN users ON orders.buyer_id = users.id
             WHERE orders.seller_id = ?
             ORDER BY orders.id DESC
         """, (session["user_id"],)).fetchall()
@@ -1972,17 +2399,28 @@ def seller_orders():
     return page("Seller Orders", """
     <div class="card">
       <h2>Customer Orders / የደንበኞች ትዕዛዝ</h2>
+
       {% for o in orders %}
-        {% set unit_price = o.unit_price if o.unit_price and o.unit_price > 0 else o.product_price %}
+        {% set unit_price = o.unit_price if o.unit_price and o.unit_price > 0 else (o.product_price or 0) %}
         <hr>
-        <h3>{{ o.product_name }}</h3>
-        <p><b>Order Number:</b> {{ o.order_number or ("ORD-%06d"|format(o.id)) }}</p>
+
+        <h3>{{ o.product_name or "Product no longer available" }}</h3>
+
+        <p><b>Order Number:</b>
+          {{ o.order_number or ("ORD-%06d"|format(o.id)) }}
+        </p>
+
         <p><b>Order Date:</b> {{ o.created_at }}</p>
-        <p>Buyer: {{ o.buyer_name }}</p>
-        <p>Phone: {{ o.buyer_phone }}</p>
+        <p>Buyer: {{ o.buyer_name or "Buyer unavailable" }}</p>
+        <p>Phone: {{ o.buyer_phone or "Not provided" }}</p>
         <p>Quantity: {{ o.quantity }} {{ o.unit or "Piece" }}</p>
         <p>Unit Price: {{ "{:,.2f}".format(unit_price) }} ETB</p>
-        <p><b>Order Total: {{ "{:,.2f}".format(o.total_amount if o.total_amount and o.total_amount > 0 else unit_price * o.quantity) }} ETB</b></p>
+
+        <p><b>Order Total:
+          {{ "{:,.2f}".format(o.total_amount if o.total_amount and o.total_amount > 0 else (o.total_price if o.total_price and o.total_price > 0 else unit_price * o.quantity)) }}
+          ETB
+        </b></p>
+
         <p>Message: {{ o.message or "No message" }}</p>
         <p>Status: <b>{{ o.status }}</b></p>
 
@@ -1991,26 +2429,33 @@ def seller_orders():
             <input type="hidden" name="status" value="Accepted">
             <button type="submit">Accept Order</button>
           </form>
+
           <form method="POST" action="/update-order/{{ o.id }}" style="display:inline">
             <input type="hidden" name="status" value="Rejected">
-            <button type="submit" style="background:#b42318">Reject Order</button>
+            <button type="submit" style="background:#b42318">
+              Reject Order
+            </button>
           </form>
+
         {% elif o.status == 'Accepted' %}
           <form method="POST" action="/update-order/{{ o.id }}">
             <input type="hidden" name="status" value="Processing">
             <button type="submit">Start Processing</button>
           </form>
+
         {% elif o.status == 'Processing' %}
           <form method="POST" action="/update-order/{{ o.id }}">
             <input type="hidden" name="status" value="Shipped">
             <button type="submit">Mark as Shipped</button>
           </form>
+
         {% elif o.status == 'Shipped' %}
           <form method="POST" action="/update-order/{{ o.id }}">
             <input type="hidden" name="status" value="Delivered">
             <button type="submit">Mark as Delivered</button>
           </form>
         {% endif %}
+
       {% else %}
         <p>No customer orders yet.</p>
       {% endfor %}
@@ -2018,10 +2463,14 @@ def seller_orders():
     """, orders=orders)
 
 
+# ---------------- UPDATE ORDER STATUS ----------------
+
 @app.route("/update-order/<int:order_id>", methods=["POST"])
 @login_required
 def update_order(order_id):
+
     new_status = request.form.get("status", "").strip()
+
     transitions = {
         "Pending": ["Accepted", "Rejected"],
         "Accepted": ["Processing"],
@@ -2030,6 +2479,7 @@ def update_order(order_id):
     }
 
     with get_db() as db:
+
         order = db.execute("""
             SELECT id, product_id, quantity, status, stock_returned
             FROM orders
@@ -2044,25 +2494,60 @@ def update_order(order_id):
             flash("This order status change is not allowed.")
             return redirect(url_for("seller_orders"))
 
-        db.execute("""
-            UPDATE orders SET status = ?
-            WHERE id = ? AND seller_id = ?
-        """, (new_status, order_id, session["user_id"]))
+        result = db.execute("""
+            UPDATE orders
+            SET status = ?
+            WHERE id = ?
+              AND seller_id = ?
+              AND status = ?
+        """, (
+            new_status,
+            order_id,
+            session["user_id"],
+            order["status"]
+        ))
 
+        if result.rowcount != 1:
+            flash("This order has already been updated.")
+            return redirect(url_for("seller_orders"))
+
+        # Return stock only once when seller rejects an order.
         if new_status == "Rejected" and not order["stock_returned"]:
+
+           db.execute("""
+    UPDATE products
+    SET
+        stock_quantity = (
+            CASE
+                WHEN COALESCE(stock_quantity, 0) > 0
+                THEN stock_quantity
+                ELSE COALESCE(stock, 0)
+            END
+        ) + ?,
+
+        stock = (
+            CASE
+                WHEN COALESCE(stock_quantity, 0) > 0
+                THEN stock_quantity
+                ELSE COALESCE(stock, 0)
+            END
+        ) + ?
+
+    WHERE id = ?
+""", (
+    order["quantity"],
+    order["quantity"],
+    order["product_id"]
+))
+
             db.execute("""
-                UPDATE products
-                SET stock_quantity = COALESCE(stock_quantity, 0) + ?
+                UPDATE orders
+                SET stock_returned = 1
                 WHERE id = ?
-            """, (order["quantity"], order["product_id"]))
-            db.execute(
-                "UPDATE orders SET stock_returned=1 WHERE id=?",
-                (order_id,)
-            )
+            """, (order_id,))
 
     flash("Order status updated to " + new_status + ".")
     return redirect(url_for("seller_orders"))
-
 
 # ---------------- ERROR HANDLERS ----------------
 
