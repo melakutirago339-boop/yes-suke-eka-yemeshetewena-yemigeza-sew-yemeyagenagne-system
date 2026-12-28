@@ -1173,6 +1173,7 @@ def logout():
     return redirect(url_for("home"))
 
 
+
 # ---------------- ADD PRODUCT ----------------
 
 @app.route("/add-product", methods=["GET", "POST"])
@@ -1261,64 +1262,62 @@ def add_product():
             filename = str(uuid.uuid4()) + "_" + safe_name
 
             os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+            file.save(os.path.join(UPLOAD_FOLDER, filename))
 
-file.save(os.path.join(UPLOAD_FOLDER, filename))
-       
-    # ---------------- SAVE PRODUCT ----------------
+        # ---------------- SAVE PRODUCT ----------------
 
-    user_id = session["user_id"]
+        user_id = session["user_id"]
 
-    with get_db() as db:
-        db.execute("""
-            INSERT INTO products
-            (
+        with get_db() as db:
+            db.execute("""
+                INSERT INTO products
+                (
+                    user_id,
+                    seller_id,
+                    name,
+                    category,
+                    description,
+                    price,
+                    location,
+                    image,
+                    unit,
+                    sale_type,
+                    selling_type,
+                    stock_quantity,
+                    stock,
+                    wholesale_price,
+                    wholesale_min_quantity,
+                    min_wholesale_qty,
+                    pricing_method
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
                 user_id,
-                seller_id,
+                user_id,
                 name,
                 category,
                 description,
                 price,
                 location,
-                image,
+                filename,
                 unit,
                 sale_type,
-                selling_type,
+                sale_type,
                 stock_quantity,
-                stock,
+                stock_quantity,
                 wholesale_price,
                 wholesale_min_quantity,
-                min_wholesale_qty,
+                wholesale_min_quantity,
                 pricing_method
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            user_id,
-            user_id,
-            name,
-            category,
-            description,
-            price,
-            location,
-            filename,
-            unit,
-            sale_type,
-            sale_type,
-            stock_quantity,
-            stock_quantity,
-            wholesale_price,
-            wholesale_min_quantity,
-            wholesale_min_quantity,
-            pricing_method
-        ))
+            ))
 
-    flash(
-        f"Product added successfully! "
-        f"Unit price: {price:.2f} ETB. "
-        f"Total stock value: {total_stock_price:.2f} ETB."
-    )
+        flash(
+            f"Product added successfully! "
+            f"Unit price: {price:.2f} ETB. "
+            f"Total stock value: {total_stock_price:.2f} ETB."
+        )
 
-    return redirect(url_for("home"))
-
+        return redirect(url_for("home"))
 
     return page("Add Product", """
 
@@ -1491,6 +1490,7 @@ file.save(os.path.join(UPLOAD_FOLDER, filename))
     units=PRODUCT_UNITS,
     sale_types=SALE_TYPES
     )
+
 
     
 # ---------------- SHOPPING CART ----------------
