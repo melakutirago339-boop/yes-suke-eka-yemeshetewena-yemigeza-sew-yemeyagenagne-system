@@ -2465,6 +2465,7 @@ def seller_orders():
     """, orders=orders)
 
 
+
 # ---------------- UPDATE ORDER STATUS ----------------
 
 @app.route("/update-order/<int:order_id>", methods=["POST"])
@@ -2516,31 +2517,31 @@ def update_order(order_id):
         # Return stock only once when seller rejects an order.
         if new_status == "Rejected" and not order["stock_returned"]:
 
-           db.execute("""
-    UPDATE products
-    SET
-        stock_quantity = (
-            CASE
-                WHEN COALESCE(stock_quantity, 0) > 0
-                THEN stock_quantity
-                ELSE COALESCE(stock, 0)
-            END
-        ) + ?,
+            db.execute("""
+                UPDATE products
+                SET
+                    stock_quantity = (
+                        CASE
+                            WHEN COALESCE(stock_quantity, 0) > 0
+                            THEN stock_quantity
+                            ELSE COALESCE(stock, 0)
+                        END
+                    ) + ?,
 
-        stock = (
-            CASE
-                WHEN COALESCE(stock_quantity, 0) > 0
-                THEN stock_quantity
-                ELSE COALESCE(stock, 0)
-            END
-        ) + ?
+                    stock = (
+                        CASE
+                            WHEN COALESCE(stock_quantity, 0) > 0
+                            THEN stock_quantity
+                            ELSE COALESCE(stock, 0)
+                        END
+                    ) + ?
 
-    WHERE id = ?
-""", (
-    order["quantity"],
-    order["quantity"],
-    order["product_id"]
-))
+                WHERE id = ?
+            """, (
+                order["quantity"],
+                order["quantity"],
+                order["product_id"]
+            ))
 
             db.execute("""
                 UPDATE orders
