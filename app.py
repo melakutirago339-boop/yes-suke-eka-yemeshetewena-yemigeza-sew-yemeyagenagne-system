@@ -2303,6 +2303,7 @@ def my_orders():
     """, orders=orders)
 
 
+
 # ---------------- CANCEL ORDER ----------------
 
 @app.route("/cancel-order/<int:order_id>", methods=["POST"])
@@ -2340,31 +2341,31 @@ def cancel_order(order_id):
 
         if not order["stock_returned"]:
 
-           db.execute("""
-    UPDATE products
-    SET
-        stock_quantity = (
-            CASE
-                WHEN COALESCE(stock_quantity, 0) > 0
-                THEN stock_quantity
-                ELSE COALESCE(stock, 0)
-            END
-        ) + ?,
+            db.execute("""
+                UPDATE products
+                SET
+                    stock_quantity = (
+                        CASE
+                            WHEN COALESCE(stock_quantity, 0) > 0
+                            THEN stock_quantity
+                            ELSE COALESCE(stock, 0)
+                        END
+                    ) + ?,
 
-        stock = (
-            CASE
-                WHEN COALESCE(stock_quantity, 0) > 0
-                THEN stock_quantity
-                ELSE COALESCE(stock, 0)
-            END
-        ) + ?
+                    stock = (
+                        CASE
+                            WHEN COALESCE(stock_quantity, 0) > 0
+                            THEN stock_quantity
+                            ELSE COALESCE(stock, 0)
+                        END
+                    ) + ?
 
-    WHERE id = ?
-""", (
-    order["quantity"],
-    order["quantity"],
-    order["product_id"]
-))
+                WHERE id = ?
+            """, (
+                order["quantity"],
+                order["quantity"],
+                order["product_id"]
+            ))
 
             db.execute("""
                 UPDATE orders
