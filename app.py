@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import uuid
+import math
 from contextlib import contextmanager
 from functools import wraps
 from datetime import datetime
@@ -397,6 +398,54 @@ def allowed_file(filename):
         "." in filename
         and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
     )
+
+
+def is_finite_positive(value):
+    """Return True only for a finite number greater than zero."""
+    try:
+        number = float(value)
+        return math.isfinite(number) and number > 0
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def calculate_product_unit_price(product, quantity):
+    """Calculate a safe retail/wholesale unit price for an order."""
+    if not is_finite_positive(quantity):
+        raise ValueError("Please enter a valid quantity.")
+
+    sale_type = (
+        product["sale_type"]
+        or product["selling_type"]
+        or "Retail"
+    )
+    minimum_qty = float(
+        product["wholesale_min_quantity"]
+        or product["min_wholesale_qty"]
+        or 1
+    )
+    retail_price = float(product["price"] or 0)
+    wholesale_price = float(product["wholesale_price"] or 0)
+
+    if not math.isfinite(retail_price) or retail_price <= 0:
+        raise ValueError("This product has an invalid retail price.")
+    if not math.isfinite(minimum_qty) or minimum_qty <= 0:
+        raise ValueError("This product has an invalid wholesale minimum.")
+
+    if "Wholesale" in sale_type and "Both" not in sale_type:
+        if quantity < minimum_qty:
+            raise ValueError(
+                f"Minimum wholesale quantity is {minimum_qty:g}."
+            )
+        if not math.isfinite(wholesale_price) or wholesale_price <= 0:
+            raise ValueError("Wholesale price is not configured correctly.")
+        return wholesale_price
+
+    if "Both" in sale_type and quantity >= minimum_qty:
+        if wholesale_price > 0 and math.isfinite(wholesale_price):
+            return wholesale_price
+
+    return retail_price
 
 
 
@@ -1371,6 +1420,14 @@ def add_product():
                     wholesale_minimums[i] or 1
                 )
 
+                numeric_values = (
+                    quantity, entered_price, wholesale_price, wholesale_minimum
+                )
+                if not all(math.isfinite(value) for value in numeric_values):
+                    raise ValueError(
+                        f"Row {i + 1}: Enter valid finite numbers only."
+                    )
+
                 if quantity <= 0 or entered_price <= 0:
                     raise ValueError(
                         f"Row {i + 1}: Quantity and price must be positive."
@@ -1444,6 +1501,7 @@ def add_product():
         # Save all products.
         user_id = session["user_id"]
 
+        saved_image_paths = []
         try:
             os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
@@ -1453,12 +1511,12 @@ def add_product():
 
                     # Save image if provided.
                     if p["filename"]:
-                        p["file"].save(
-                            os.path.join(
-                                UPLOAD_FOLDER,
-                                p["filename"]
-                            )
+                        image_path = os.path.join(
+                            UPLOAD_FOLDER,
+                            p["filename"]
                         )
+                        p["file"].save(image_path)
+                        saved_image_paths.append(image_path)
 
                     db.execute("""
                         INSERT INTO products
@@ -1502,7 +1560,16 @@ def add_product():
                         p["method"]
                     ))
 
-        except (sqlite3.Error, OSError) as error:
+        except (sqlite3.Error, OSError, ValueError, TypeError) as error:
+            # Database writes are rolled back by get_db(); remove any images
+            # saved for this batch so orphan files are not left behind.
+            for image_path in saved_image_paths:
+                try:
+                    if os.path.isfile(image_path):
+                        os.remove(image_path)
+                except OSError:
+                    app.logger.exception("Could not remove orphan image: %s", image_path)
+
             flash("Could not save products: " + str(error))
             return redirect(url_for("add_product"))
 
@@ -1897,10 +1964,18 @@ def add_to_cart(product_id):
 
     try:
         quantity = float(request.form.get("quantity", "1"))
-        if quantity <= 0:
+        if not is_finite_positive(quantity):
             raise ValueError()
-    except (ValueError, TypeError):
-        flash("Enter a valid quantity.")
+        sale_type = product["sale_type"] or product["selling_type"] or "Retail"
+        minimum_qty = float(
+            product["wholesale_min_quantity"]
+            or product["min_wholesale_qty"]
+            or 1
+        )
+        if "Wholesale" in sale_type and "Both" not in sale_type and quantity < minimum_qty:
+            raise ValueError(f"Minimum wholesale quantity is {minimum_qty:g}.")
+    except (ValueError, TypeError, OverflowError) as error:
+        flash(str(error) or "Enter a valid quantity.")
         return redirect(url_for("product_detail", product_id=product_id))
 
     cart = session.get("cart", {})
@@ -1923,7 +1998,14 @@ def add_to_cart(product_id):
                 return redirect(url_for("cart"))
 
     key = str(product_id)
-    new_quantity = float(cart.get(key, 0)) + quantity
+    try:
+        new_quantity = float(cart.get(key, 0)) + quantity
+    except (TypeError, ValueError, OverflowError):
+        new_quantity = quantity
+
+    if not is_finite_positive(new_quantity):
+        flash("Invalid cart quantity.")
+        return redirect(url_for("product_detail", product_id=product_id))
 
     if new_quantity > product["available_stock"]:
         flash("Quantity exceeds available stock.")
@@ -1968,37 +2050,20 @@ def cart():
                 if not product:
                     continue
 
-                quantity = float(quantity or 0)
-
-                if quantity <= 0:
+                try:
+                    quantity = float(quantity or 0)
+                except (TypeError, ValueError, OverflowError):
                     continue
 
-                sale_type = (
-                    product["sale_type"]
-                    or product["selling_type"]
-                    or "Retail"
-                )
+                if not is_finite_positive(quantity):
+                    continue
 
-                minimum_qty = (
-                    product["wholesale_min_quantity"]
-                    or product["min_wholesale_qty"]
-                    or 1
-                )
-
-                if "Wholesale" in sale_type and "Both" not in sale_type:
-                    unit_price = (
-                        product["wholesale_price"]
-                        or product["price"]
-                    )
-
-                elif "Both" in sale_type and quantity >= minimum_qty:
-                    unit_price = (
-                        product["wholesale_price"]
-                        or product["price"]
-                    )
-
-                else:
-                    unit_price = product["price"] or 0
+                try:
+                    unit_price = calculate_product_unit_price(product, quantity)
+                except ValueError:
+                    # Keep the cart visible; checkout will show the exact
+                    # validation error and the buyer can correct the quantity.
+                    unit_price = float(product["price"] or 0)
 
                 line_total = unit_price * quantity
 
@@ -2189,10 +2254,10 @@ def update_cart(product_id):
     try:
         quantity = float(request.form.get("quantity", "0"))
 
-        if quantity <= 0:
+        if not is_finite_positive(quantity):
             raise ValueError()
 
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         flash("Please enter a valid quantity.")
         return redirect(url_for("cart"))
 
@@ -2200,6 +2265,10 @@ def update_cart(product_id):
 
         product = db.execute("""
             SELECT
+                sale_type,
+                selling_type,
+                wholesale_min_quantity,
+                min_wholesale_qty,
                 COALESCE(
                     NULLIF(stock_quantity, 0),
                     stock,
@@ -2216,6 +2285,16 @@ def update_cart(product_id):
 
     if quantity > product["available_stock"]:
         flash("Quantity exceeds available stock.")
+        return redirect(url_for("cart"))
+
+    sale_type = product["sale_type"] or product["selling_type"] or "Retail"
+    minimum_qty = float(
+        product["wholesale_min_quantity"]
+        or product["min_wholesale_qty"]
+        or 1
+    )
+    if "Wholesale" in sale_type and "Both" not in sale_type and quantity < minimum_qty:
+        flash(f"Minimum wholesale quantity is {minimum_qty:g}.")
         return redirect(url_for("cart"))
 
     cart = session.get("cart", {})
@@ -2292,10 +2371,13 @@ def checkout():
             # Validate every product before changing stock.
             for product_id, cart_quantity in cart_data.items():
 
-                quantity = float(cart_quantity)
+                try:
+                    quantity = float(cart_quantity)
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError("Invalid cart quantity.")
 
-                if quantity <= 0:
-                    raise ValueError("Invalid quantity.")
+                if not is_finite_positive(quantity):
+                    raise ValueError("Invalid cart quantity.")
 
                 p = db.execute("""
                     SELECT *,
@@ -2330,24 +2412,10 @@ def checkout():
                         "One order can contain products from one seller only."
                     )
 
-                sale_type = p["sale_type"] or p["selling_type"] or "Retail"
-                minimum_qty = (
-                    p["wholesale_min_quantity"]
-                    or p["min_wholesale_qty"]
-                    or 1
-                )
-
-                # Retail unit price.
-                if "Wholesale" in sale_type and "Both" not in sale_type:
-                    unit_price = p["wholesale_price"] or p["price"]
-
-                elif "Both" in sale_type and quantity >= minimum_qty:
-                    unit_price = p["wholesale_price"] or p["price"]
-
-                else:
-                    unit_price = p["price"]
-
+                unit_price = calculate_product_unit_price(p, quantity)
                 total_price = unit_price * quantity
+                if not math.isfinite(total_price) or total_price <= 0:
+                    raise ValueError("Invalid order total.")
                 grand_total += total_price
 
                 products_to_order.append({
@@ -2660,30 +2728,23 @@ def place_order(product_id):
         try:
             quantity = float(request.form.get("quantity", "1"))
 
-            if quantity <= 0 or quantity > p["available_stock"]:
+            if not is_finite_positive(quantity) or quantity > p["available_stock"]:
                 raise ValueError()
 
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             flash("Enter a valid quantity within available stock.")
             return redirect(url_for("place_order", product_id=product_id))
 
-        sale_type = p["sale_type"] or p["selling_type"] or "Retail"
-        wholesale_minimum = (
-            p["wholesale_min_quantity"]
-            or p["min_wholesale_qty"]
-            or 1
-        )
-
-        if "Wholesale" in sale_type and "Both" not in sale_type:
-            unit_price = p["wholesale_price"] or p["price"]
-
-        elif "Both" in sale_type and quantity >= wholesale_minimum:
-            unit_price = p["wholesale_price"] or p["price"]
-
-        else:
-            unit_price = p["price"]
+        try:
+            unit_price = calculate_product_unit_price(p, quantity)
+        except ValueError as error:
+            flash(str(error))
+            return redirect(url_for("place_order", product_id=product_id))
 
         total_price = unit_price * quantity
+        if not math.isfinite(total_price) or total_price <= 0:
+            flash("Invalid order total.")
+            return redirect(url_for("place_order", product_id=product_id))
 
         stock_expression = """
             CASE
