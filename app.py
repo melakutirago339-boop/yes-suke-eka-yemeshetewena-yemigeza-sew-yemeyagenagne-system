@@ -1936,6 +1936,250 @@ def add_to_cart(product_id):
     flash(product["name"] + " added to cart.")
     return redirect(url_for("cart"))
     
+# ---------------- SHOPPING CART PAGE ----------------
+
+@app.route("/cart")
+@login_required
+def cart():
+
+    cart_data = session.get("cart", {})
+
+    cart_items = []
+    grand_total = 0
+
+    if cart_data:
+
+        with get_db() as db:
+
+            for product_id, quantity in cart_data.items():
+
+                product = db.execute("""
+                    SELECT *,
+                           COALESCE(
+                               NULLIF(stock_quantity, 0),
+                               stock,
+                               0
+                           ) AS available_stock
+                    FROM products
+                    WHERE id = ?
+                      AND status IN ('Available', 'Active')
+                """, (int(product_id),)).fetchone()
+
+                if not product:
+                    continue
+
+                quantity = float(quantity or 0)
+
+                if quantity <= 0:
+                    continue
+
+                sale_type = (
+                    product["sale_type"]
+                    or product["selling_type"]
+                    or "Retail"
+                )
+
+                minimum_qty = (
+                    product["wholesale_min_quantity"]
+                    or product["min_wholesale_qty"]
+                    or 1
+                )
+
+                if "Wholesale" in sale_type and "Both" not in sale_type:
+                    unit_price = (
+                        product["wholesale_price"]
+                        or product["price"]
+                    )
+
+                elif "Both" in sale_type and quantity >= minimum_qty:
+                    unit_price = (
+                        product["wholesale_price"]
+                        or product["price"]
+                    )
+
+                else:
+                    unit_price = product["price"] or 0
+
+                line_total = unit_price * quantity
+
+                grand_total += line_total
+
+                cart_items.append({
+                    "id": product["id"],
+                    "name": product["name"],
+                    "image": product["image"],
+                    "quantity": quantity,
+                    "unit": product["unit"] or "Piece",
+                    "price": unit_price,
+                    "total": line_total,
+                    "stock": product["available_stock"]
+                })
+
+    return page("Shopping Cart", """
+
+    <div class="card">
+
+      <h2>Shopping Cart / የግዢ ቅርጫት</h2>
+
+      {% if cart_items %}
+
+      <div class="table-responsive">
+
+        <table>
+
+          <thead>
+            <tr>
+              <th>Product</th>
+              <th>Image</th>
+              <th>Unit Price</th>
+              <th>Quantity</th>
+              <th>Total</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+
+          <tbody>
+
+            {% for item in cart_items %}
+
+            <tr>
+
+              <td>
+                <b>{{ item.name }}</b>
+              </td>
+
+              <td>
+                {% if item.image %}
+                  <img
+                    src="{{ url_for(
+                        'static',
+                        filename='uploads/' + item.image
+                    ) }}"
+                    style="width:75px;height:65px;object-fit:contain">
+                {% else %}
+                  No Image
+                {% endif %}
+              </td>
+
+              <td>
+                {{ "{:,.2f}".format(item.price) }} ETB
+                / {{ item.unit }}
+              </td>
+
+              <td>
+
+                <form method="POST"
+                      action="{{ url_for(
+                          'update_cart',
+                          product_id=item.id
+                      ) }}">
+
+                  <input
+                    type="number"
+                    name="quantity"
+                    value="{{ item.quantity }}"
+                    min="0.01"
+                    max="{{ item.stock }}"
+                    step="any"
+                    required>
+
+                  <button type="submit">
+                    Update
+                  </button>
+
+                </form>
+
+              </td>
+
+              <td class="price">
+                {{ "{:,.2f}".format(item.total) }} ETB
+              </td>
+
+              <td>
+
+                <form method="POST"
+                      action="{{ url_for(
+                          'remove_from_cart',
+                          product_id=item.id
+                      ) }}"
+                      onsubmit="return confirm(
+                          'Remove this product from cart?'
+                      );">
+
+                  <button type="submit"
+                          class="btn-danger">
+                    Remove
+                  </button>
+
+                </form>
+
+              </td>
+
+            </tr>
+
+            {% endfor %}
+
+          </tbody>
+
+        </table>
+
+      </div>
+
+      <div class="cart-total">
+
+        Grand Total:
+        {{ "{:,.2f}".format(grand_total) }} ETB
+
+      </div>
+
+      <div class="cart-actions">
+
+        <a href="/" class="btn btn-secondary">
+          Continue Shopping
+        </a>
+
+      </div>
+
+      <hr>
+
+      <h3>Checkout / ትዕዛዝ ማስገባት</h3>
+
+      <form method="POST" action="/checkout">
+
+        <label>Message to Seller / ለሻጩ መልዕክት</label>
+
+        <textarea
+          name="message"
+          placeholder="Write your message here..."></textarea>
+
+        <button type="submit"
+                onclick="return confirm(
+                    'Are you sure you want to place this order?'
+                );">
+          Confirm Checkout / ትዕዛዝ አረጋግጥ
+        </button>
+
+      </form>
+
+      {% else %}
+
+        <h3>Your cart is empty! / ቅርጫትዎ ባዶ ነው።</h3>
+
+        <p>
+          Start shopping and add products to your cart.
+        </p>
+
+        <a href="/" class="btn">
+          Browse Products / ዕቃዎችን ይመልከቱ
+        </a>
+
+      {% endif %}
+
+    </div>
+
+    """, cart_items=cart_items, grand_total=grand_total)
+
+    
 # ---------------- UPDATE CART QUANTITY ----------------
 
 @app.route("/update-cart/<int:product_id>", methods=["POST"])
