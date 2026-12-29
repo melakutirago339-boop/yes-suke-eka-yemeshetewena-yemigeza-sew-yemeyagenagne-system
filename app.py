@@ -1716,8 +1716,11 @@ def add_product():
     const rows = document.getElementById("productRows");
     const form = document.getElementById("multipleProductForm");
 
-    // Move all table inputs into the actual submission form.
-    form.appendChild(table);
+    // Connect table fields to the submission form
+// without moving or hiding the product table.
+table.querySelectorAll("input, select, textarea").forEach(field => {
+    field.setAttribute("form", form.id);
+});
 
     function formatMoney(value) {
         return Number(value || 0).toLocaleString(
@@ -1772,11 +1775,13 @@ def add_product():
                 saleType.includes("Both");
 
             wholesaleInput.required = needsWholesale;
-            wholesaleInput.disabled = !needsWholesale;
 
-            if (!needsWholesale) {
-                wholesaleInput.value = "0";
-            }
+// Keep this field enabled so it is submitted.
+wholesaleInput.disabled = false;
+
+if (!needsWholesale) {
+    wholesaleInput.value = "0";
+}
         });
 
         document.getElementById("totalProducts").textContent =
