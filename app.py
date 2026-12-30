@@ -2255,6 +2255,7 @@ def cart():
     """, cart_items=cart_items, grand_total=grand_total)
 
     
+
 # ---------------- UPDATE CART QUANTITY ----------------
 
 @app.route("/update-cart/<int:product_id>", methods=["POST"])
@@ -2268,7 +2269,7 @@ def update_cart(product_id):
             raise ValueError()
 
     except (ValueError, TypeError, OverflowError):
-        flash("Please enter a valid quantity.")
+        flash("Invalid quantity / የተሳሳተ ብዛት አስገብተዋል።")
         return redirect(url_for("cart"))
 
     with get_db() as db:
@@ -2290,52 +2291,75 @@ def update_cart(product_id):
         """, (product_id,)).fetchone()
 
     if not product:
-        flash("Product is unavailable.")
+        flash("Product unavailable / ዕቃው አይገኝም።")
         return redirect(url_for("cart"))
 
     if quantity > product["available_stock"]:
-        flash("Quantity exceeds available stock.")
+        flash("Quantity exceeds stock / ያስገቡት ብዛት ከቀረው እቃ በላይ ነው።")
         return redirect(url_for("cart"))
 
-    sale_type = product["sale_type"] or product["selling_type"] or "Retail"
-    minimum_qty = float(
-        product["wholesale_min_quantity"]
-        or product["min_wholesale_qty"]
-        or 1
+    sale_type = (
+        product["sale_type"]
+        or product["selling_type"]
+        or "Retail"
     )
-    if "Wholesale" in sale_type and "Both" not in sale_type and quantity < minimum_qty:
-        flash(f"Minimum wholesale quantity is {minimum_qty:g}.")
+
+    try:
+        minimum_qty = float(
+            product["wholesale_min_quantity"]
+            or product["min_wholesale_qty"]
+            or 1
+        )
+    except (TypeError, ValueError, OverflowError):
+        minimum_qty = 1
+
+    if (
+        "Wholesale" in sale_type
+        and "Both" not in sale_type
+        and quantity < minimum_qty
+    ):
+        flash(
+            f"Minimum wholesale quantity is {minimum_qty:g}. "
+            f"/ ዝቅተኛው የጅምላ መጠን {minimum_qty:g} ነው።"
+        )
         return redirect(url_for("cart"))
 
-    cart = session.get("cart", {})
+    cart_data = session.get("cart", {})
     key = str(product_id)
 
-    if key not in cart:
-        flash("Product is not in your cart.")
+    if key not in cart_data:
+        flash("Product not in cart / ዕቃው በቅርጫት ውስጥ የለም።")
         return redirect(url_for("cart"))
 
-    cart[key] = quantity
+    cart_data[key] = quantity
 
-    session["cart"] = cart
+    session["cart"] = cart_data
     session.modified = True
 
-    flash("Cart quantity updated successfully.")
+    flash("Cart updated successfully / ቅርጫቱ በተሳካ ሁኔታ ተዘምኗል።")
 
     return redirect(url_for("cart"))
 
 
+# ---------------- REMOVE PRODUCT FROM CART ----------------
 
 @app.route("/remove-from-cart/<int:product_id>", methods=["POST"])
 @login_required
 def remove_from_cart(product_id):
 
-    cart = session.get("cart", {})
-    cart.pop(str(product_id), None)
+    cart_data = session.get("cart", {})
 
-    session["cart"] = cart
+    if str(product_id) not in cart_data:
+        flash("Product not found in cart / ዕቃው በቅርጫት ውስጥ አልተገኘም።")
+        return redirect(url_for("cart"))
+
+    cart_data.pop(str(product_id), None)
+
+    session["cart"] = cart_data
     session.modified = True
 
-    flash("Product removed from cart.")
+    flash("Product removed / ዕቃው ከቅርጫት ተወግዷል።")
+
     return redirect(url_for("cart"))
 
 
