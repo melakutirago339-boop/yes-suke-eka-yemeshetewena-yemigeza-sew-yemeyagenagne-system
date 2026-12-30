@@ -1616,7 +1616,8 @@ def add_product():
               <th>Stock</th>
               <th>Unit Price / Entered Price</th>
               <th>Wholesale Price</th>
-              <th>Total Price</th>
+              <th>Retail Total</th>
+              <th>Wholesale Total</th>
               <th>Location</th>
               <th>Description</th>
               <th>Photo</th>
@@ -1701,6 +1702,7 @@ def add_product():
               </td>
 
               <td class="row-total">0.00 ETB</td>
+              <td class="row-wholesale-total">0.00 ETB</td>
 
               <td>
                 <input name="location[]"
@@ -1751,12 +1753,15 @@ def add_product():
               <td id="totalStock">1</td>
             </tr>
 
-            <tr>
-              <th>Grand Total Price</th>
-              <td id="grandTotal" class="price">
-                0.00 ETB
-              </td>
-            </tr>
+           <tr>
+    <th>Grand Retail Total</th>
+    <td id="grandTotal">0.00 ETB</td>
+</tr>
+
+<tr>
+    <th>Grand Wholesale Total</th>
+    <td id="grandWholesaleTotal">0.00 ETB</td>
+</tr>
           </tbody>
         </table>
 
@@ -1808,67 +1813,80 @@ table.querySelectorAll("input, select, textarea").forEach(field => {
         ) + " ETB";
     }
 
-    function updateTable() {
+function updateTable() {
 
-        let grandTotal = 0;
-        let totalStock = 0;
+    let grandTotal = 0;
+    let grandWholesaleTotal = 0;
+    let totalStock = 0;
 
-        const allRows = rows.querySelectorAll(".product-row");
+    const allRows = rows.querySelectorAll(".product-row");
 
-        allRows.forEach((row, index) => {
+    allRows.forEach((row, index) => {
 
-            row.querySelector(".row-number").textContent = index + 1;
+        row.querySelector(".row-number").textContent = index + 1;
 
-            const quantity = parseFloat(
-                row.querySelector(".stock-quantity").value
-            ) || 0;
+        const quantity = parseFloat(
+            row.querySelector(".stock-quantity").value
+        ) || 0;
 
-            const enteredPrice = parseFloat(
-                row.querySelector(".entered-price").value
-            ) || 0;
+        const enteredPrice = parseFloat(
+            row.querySelector(".entered-price").value
+        ) || 0;
 
-            const method = row.querySelector(".pricing-method").value;
+        const method = row.querySelector(".pricing-method").value;
 
-            const unitPrice = method === "total_stock"
-                ? (quantity > 0 ? enteredPrice / quantity : 0)
-                : enteredPrice;
+        const unitPrice = method === "total_stock"
+            ? (quantity > 0 ? enteredPrice / quantity : 0)
+            : enteredPrice;
 
-            const total = quantity * unitPrice;
+        const retailTotal = quantity * unitPrice;
 
-            row.querySelector(".row-total").textContent =
-                formatMoney(total);
+        const saleType = row.querySelector(".sale-type").value;
 
-            grandTotal += total;
-            totalStock += quantity;
+        const wholesaleInput =
+            row.querySelector(".wholesale-price");
 
-            const saleType = row.querySelector(".sale-type").value;
+        const needsWholesale =
+            saleType.includes("Wholesale") ||
+            saleType.includes("Both");
 
-            const wholesaleInput =
-                row.querySelector(".wholesale-price");
+        wholesaleInput.required = needsWholesale;
+        wholesaleInput.disabled = false;
 
-            const needsWholesale =
-                saleType.includes("Wholesale") ||
-                saleType.includes("Both");
+        if (!needsWholesale) {
+            wholesaleInput.value = "0";
+        }
 
-            wholesaleInput.required = needsWholesale;
+        const wholesaleUnitPrice =
+            parseFloat(wholesaleInput.value) || 0;
 
-// Keep this field enabled so it is submitted.
-wholesaleInput.disabled = false;
+        const wholesaleTotal = needsWholesale
+            ? quantity * wholesaleUnitPrice
+            : 0;
 
-if (!needsWholesale) {
-    wholesaleInput.value = "0";
+        row.querySelector(".row-total").textContent =
+            formatMoney(retailTotal);
+
+        row.querySelector(".row-wholesale-total").textContent =
+            formatMoney(wholesaleTotal);
+
+        grandTotal += retailTotal;
+        grandWholesaleTotal += wholesaleTotal;
+        totalStock += quantity;
+    });
+
+    document.getElementById("totalProducts").textContent =
+        allRows.length;
+
+    document.getElementById("totalStock").textContent =
+        totalStock.toLocaleString("en-US");
+
+    document.getElementById("grandTotal").textContent =
+        formatMoney(grandTotal);
+
+    document.getElementById("grandWholesaleTotal").textContent =
+        formatMoney(grandWholesaleTotal);
 }
-        });
-
-        document.getElementById("totalProducts").textContent =
-            allRows.length;
-
-        document.getElementById("totalStock").textContent =
-            totalStock.toLocaleString("en-US");
-
-        document.getElementById("grandTotal").textContent =
-            formatMoney(grandTotal);
-    }
 
     document.getElementById("addRow").addEventListener("click", function() {
 
@@ -1895,8 +1913,10 @@ if (!needsWholesale) {
         });
 
         newRow.querySelector("textarea").value = "";
-        newRow.querySelector(".row-total").textContent = "0.00 ETB";
+       newRow.querySelector(".row-total").textContent = "0.00 ETB";
 
+newRow.querySelector(".row-wholesale-total").textContent =
+    "0.00 ETB";
         rows.appendChild(newRow);
 
         updateTable();
