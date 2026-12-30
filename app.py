@@ -2363,6 +2363,7 @@ def remove_from_cart(product_id):
     return redirect(url_for("cart"))
 
 
+
 # ---------------- CHECKOUT ALL CART ITEMS ----------------
 
 @app.route("/checkout", methods=["POST"])
@@ -2372,7 +2373,7 @@ def checkout():
     cart_data = session.get("cart", {})
 
     if not cart_data:
-        flash("Your shopping cart is empty.")
+        flash("Your shopping cart is empty. / የግዢ ጋሪዎ ባዶ ነው።")
         return redirect(url_for("cart"))
 
     message = request.form.get("message", "").strip()
@@ -2395,23 +2396,29 @@ def checkout():
             """, (session["user_id"],)).fetchone()
 
             if not buyer:
-                flash("Please login again.")
+                flash("Please login again. / እባክዎ እንደገና ይግቡ።")
                 return redirect(url_for("login"))
 
             products_to_order = []
             seller_id = None
-            grand_total = 0
+            grand_total = 0.0
 
-            # Validate every product before changing stock.
+            # Validate all products before changing stock.
             for product_id, cart_quantity in cart_data.items():
 
                 try:
+                    product_id = int(product_id)
                     quantity = float(cart_quantity)
                 except (TypeError, ValueError, OverflowError):
-                    raise ValueError("Invalid cart quantity.")
+                    raise ValueError(
+                        "Invalid product or quantity. / "
+                        "የዕቃ ወይም የብዛት መረጃ ትክክል አይደለም።"
+                    )
 
                 if not is_finite_positive(quantity):
-                    raise ValueError("Invalid cart quantity.")
+                    raise ValueError(
+                        "Invalid quantity. / የዕቃው ብዛት ትክክል አይደለም።"
+                    )
 
                 p = db.execute("""
                     SELECT *,
@@ -2424,42 +2431,66 @@ def checkout():
                     FROM products
                     WHERE id = ?
                       AND status IN ('Available', 'Active')
-                """, (int(product_id),)).fetchone()
+                """, (product_id,)).fetchone()
 
                 if not p:
-                    raise ValueError("A cart product is unavailable.")
-
-                if p["actual_seller_id"] == session["user_id"]:
-                    raise ValueError("You cannot order your own product.")
-
-                if quantity > p["available_stock"]:
                     raise ValueError(
-                        p["name"] + " does not have enough stock."
+                        "A cart product is unavailable. / "
+                        "በጋሪው ውስጥ ያለ አንድ ዕቃ ከአሁን በኋላ አይገኝም።"
                     )
 
-                # All products must belong to one seller.
+                if p["actual_seller_id"] == session["user_id"]:
+                    raise ValueError(
+                        "You cannot order your own product. / "
+                        "የራስዎን ዕቃ መግዛት አይችሉም።"
+                    )
+
+                if quantity > float(p["available_stock"] or 0):
+                    raise ValueError(
+                        str(p["name"]) +
+                        " does not have enough stock. / "
+                        "ይህ ዕቃ በቂ ክምችት የለውም።"
+                    )
+
+                # One checkout can contain products from one seller.
                 if seller_id is None:
                     seller_id = p["actual_seller_id"]
 
                 elif seller_id != p["actual_seller_id"]:
                     raise ValueError(
-                        "One order can contain products from one seller only."
+                        "One order can contain products from one seller only. / "
+                        "በአንድ ትዕዛዝ ከአንድ ሻጭ ብቻ መግዛት ይቻላል።"
                     )
 
                 unit_price = calculate_product_unit_price(p, quantity)
                 total_price = unit_price * quantity
-                if not math.isfinite(total_price) or total_price <= 0:
-                    raise ValueError("Invalid order total.")
+
+                if (
+                    not math.isfinite(unit_price)
+                    or not math.isfinite(total_price)
+                    or unit_price <= 0
+                    or total_price <= 0
+                ):
+                    raise ValueError(
+                        "Invalid order price. / የትዕዛዙ ዋጋ ትክክል አይደለም።"
+                    )
+
                 grand_total += total_price
 
                 products_to_order.append({
-                    "product_id": int(product_id),
+                    "product_id": product_id,
                     "quantity": quantity,
                     "unit_price": unit_price,
                     "total_price": total_price
                 })
 
-            # Create all order rows with ONE shared order number.
+            if not products_to_order:
+                raise ValueError(
+                    "Your cart has no valid products. / "
+                    "በጋሪው ውስጥ ትክክለኛ ዕቃ የለም።"
+                )
+
+            # Update stock and insert orders in one transaction.
             order_number = None
 
             for item in products_to_order:
@@ -2480,7 +2511,8 @@ def checkout():
 
                 if result.rowcount != 1:
                     raise ValueError(
-                        "Stock changed. Please check your cart again."
+                        "Stock changed. Please check your cart again. / "
+                        "የዕቃው ክምችት ተቀይሯል። እባክዎ ጋሪዎን እንደገና ያረጋግጡ።"
                     )
 
                 cursor = db.execute("""
@@ -2517,9 +2549,7 @@ def checkout():
 
                 order_id = cursor.lastrowid
 
-                # First row creates the shared order number.
                 if order_number is None:
-
                     order_number = f"ORD-{order_id:06d}"
 
                     db.execute("""
@@ -2528,19 +2558,22 @@ def checkout():
                         WHERE id = ?
                     """, (order_number, order_id))
 
-        # Clear cart only after successful database commit.
+        # Database transaction has committed successfully.
         session["cart"] = {}
         session.modified = True
 
         flash(
-            f"One order submitted successfully: {order_number}. "
+            f"Order submitted successfully! / ትዕዛዝዎ በተሳካ ሁኔታ ተልኳል! "
+            f"Order Number: {order_number} | "
             f"Grand Total: {grand_total:,.2f} ETB"
         )
 
         return redirect(url_for("my_orders"))
 
-    except (ValueError, TypeError, sqlite3.Error) as error:
-        flash("Checkout failed: " + str(error))
+    except (ValueError, TypeError, OverflowError, sqlite3.Error) as error:
+        flash(
+            "Checkout failed / ትዕዛዙ አልተሳካም: " + str(error)
+        )
         return redirect(url_for("cart"))
 
 
