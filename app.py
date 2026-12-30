@@ -2027,6 +2027,7 @@ def add_to_cart(product_id):
     flash(product["name"] + " added to cart.")
     return redirect(url_for("cart"))
     
+
 # ---------------- SHOPPING CART PAGE ----------------
 
 @app.route("/cart")
@@ -2034,12 +2035,10 @@ def add_to_cart(product_id):
 def cart():
 
     cart_data = session.get("cart", {})
-
     cart_items = []
     grand_total = 0
 
     if cart_data:
-
         with get_db() as db:
 
             for product_id, quantity in cart_data.items():
@@ -2068,14 +2067,13 @@ def cart():
                     continue
 
                 try:
-                    unit_price = calculate_product_unit_price(product, quantity)
+                    unit_price = calculate_product_unit_price(
+                        product, quantity
+                    )
                 except ValueError:
-                    # Keep the cart visible; checkout will show the exact
-                    # validation error and the buyer can correct the quantity.
                     unit_price = float(product["price"] or 0)
 
                 line_total = unit_price * quantity
-
                 grand_total += line_total
 
                 cart_items.append({
@@ -2089,7 +2087,7 @@ def cart():
                     "stock": product["available_stock"]
                 })
 
-    return page("Shopping Cart", """
+    return page("Shopping Cart / የግዢ ቅርጫት", """
 
     <div class="card">
 
@@ -2103,12 +2101,12 @@ def cart():
 
           <thead>
             <tr>
-              <th>Product</th>
-              <th>Image</th>
-              <th>Unit Price</th>
-              <th>Quantity</th>
-              <th>Total</th>
-              <th>Action</th>
+              <th>Product / ዕቃ</th>
+              <th>Image / ምስል</th>
+              <th>Unit Price / የአንድ መለኪያ ዋጋ</th>
+              <th>Quantity / ብዛት</th>
+              <th>Total / ጠቅላላ</th>
+              <th>Action / ተግባር</th>
             </tr>
           </thead>
 
@@ -2118,9 +2116,7 @@ def cart():
 
             <tr>
 
-              <td>
-                <b>{{ item.name }}</b>
-              </td>
+              <td><b>{{ item.name }}</b></td>
 
               <td>
                 {% if item.image %}
@@ -2131,7 +2127,7 @@ def cart():
                     ) }}"
                     style="width:75px;height:65px;object-fit:contain">
                 {% else %}
-                  No Image
+                  No Image / ምስል የለም
                 {% endif %}
               </td>
 
@@ -2158,7 +2154,7 @@ def cart():
                     required>
 
                   <button type="submit">
-                    Update
+                    Update / አዘምን
                   </button>
 
                 </form>
@@ -2177,12 +2173,11 @@ def cart():
                           product_id=item.id
                       ) }}"
                       onsubmit="return confirm(
-                          'Remove this product from cart?'
+                          'Remove this product? / ይህን ዕቃ ማስወገድ ይፈልጋሉ?'
                       );">
 
-                  <button type="submit"
-                          class="btn-danger">
-                    Remove
+                  <button type="submit" class="btn-danger">
+                    Remove / አስወግድ
                   </button>
 
                 </form>
@@ -2201,7 +2196,8 @@ def cart():
 
       <div class="cart-total">
 
-        Grand Total:
+        Grand Total / ጠቅላላ ዋጋ:
+
         {{ "{:,.2f}".format(grand_total) }} ETB
 
       </div>
@@ -2209,7 +2205,7 @@ def cart():
       <div class="cart-actions">
 
         <a href="/" class="btn btn-secondary">
-          Continue Shopping
+          Continue Shopping / ግዢውን ቀጥል
         </a>
 
       </div>
@@ -2220,15 +2216,17 @@ def cart():
 
       <form method="POST" action="/checkout">
 
-        <label>Message to Seller / ለሻጩ መልዕክት</label>
+        <label>
+          Message to Seller / ለሻጩ መልዕክት
+        </label>
 
         <textarea
           name="message"
-          placeholder="Write your message here..."></textarea>
+          placeholder="Write your message here... / መልዕክትዎን እዚህ ይጻፉ..."></textarea>
 
         <button type="submit"
                 onclick="return confirm(
-                    'Are you sure you want to place this order?'
+                    'Confirm your order? / ትዕዛዝዎን ያረጋግጡ?'
                 );">
           Confirm Checkout / ትዕዛዝ አረጋግጥ
         </button>
@@ -2237,10 +2235,13 @@ def cart():
 
       {% else %}
 
-        <h3>Your cart is empty! / ቅርጫትዎ ባዶ ነው።</h3>
+        <h3>
+          Your Cart is Empty! / የግዢ ቅርጫትዎ ባዶ ነው!
+        </h3>
 
         <p>
-          Start shopping and add products to your cart.
+          Start shopping and add products.
+          / ግዢ ይጀምሩና ዕቃዎችን ወደ ቅርጫት ይጨምሩ።
         </p>
 
         <a href="/" class="btn">
@@ -2654,17 +2655,17 @@ def product_detail(product_id):
             </label>
 
             <input
-              type="number"
-              name="quantity"
-              min="1"
-              max="{{ p.stock_quantity or p.stock }}"
-              value="1"
-              step="any"
-              required>
+    type="number"
+    name="quantity"
+    min="0.01"
+    max="{{ p.stock_quantity or p.stock }}"
+    value="1"
+    step="any"
+    required>
 
             <button type="submit" class="btn">
-              🛒 Add to Cart / ወደ Cart ጨምር
-            </button>
+    🛒 Add to Cart / ወደ ቅርጫት ጨምር
+</button>
 
           </form>
 
