@@ -3117,64 +3117,93 @@ def my_orders():
     """, orders=orders)
 
 
+
 # ---------------- CANCEL ENTIRE ORDER ----------------
 
 @app.route("/cancel-order/<int:order_id>", methods=["POST"])
 @login_required
 def cancel_order(order_id):
 
-    with get_db() as db:
+    try:
+        with get_db() as db:
 
-        selected = db.execute("""
-            SELECT id, order_number
-            FROM orders
-            WHERE id = ? AND buyer_id = ?
-        """, (order_id, session["user_id"])).fetchone()
+            selected = db.execute("""
+                SELECT id, order_number
+                FROM orders
+                WHERE id = ?
+                  AND buyer_id = ?
+            """, (
+                order_id,
+                session["user_id"]
+            )).fetchone()
 
-        if not selected:
-            flash("Order not found.")
-            return redirect(url_for("my_orders"))
+            if not selected:
+                flash(
+                    "Order not found. / ትዕዛዙ አልተገኘም።"
+                )
+                return redirect(url_for("my_orders"))
 
-        order_number = selected["order_number"]
+            order_number = selected["order_number"]
 
-        if not order_number:
-            order_number = "ORD-%06d" % selected["id"]
+            rows = db.execute("""
+                SELECT id, product_id, quantity, status, stock_returned
+                FROM orders
+                WHERE buyer_id = ?
+                  AND (
+                    order_number = ?
+                    OR (order_number IS NULL AND id = ?)
+                  )
+            """, (
+                session["user_id"],
+                order_number,
+                selected["id"]
+            )).fetchall()
 
-        rows = db.execute("""
-            SELECT id, product_id, quantity, status, stock_returned
-            FROM orders
-            WHERE buyer_id = ?
-              AND (
-                order_number = ?
-                OR (order_number IS NULL AND id = ?)
-              )
-        """, (session["user_id"], order_number, selected["id"])).fetchall()
+            if not rows:
+                flash(
+                    "Order not found. / ትዕዛዙ አልተገኘም።"
+                )
+                return redirect(url_for("my_orders"))
 
-        if not rows or any(row["status"] != "Pending" for row in rows):
-            flash("Only Pending orders can be cancelled.")
-            return redirect(url_for("my_orders"))
+            if any(row["status"] != "Pending" for row in rows):
+                flash(
+                    "Only Pending orders can be cancelled. / "
+                    "Pending የሆኑ ትዕዛዞችን ብቻ መሰረዝ ይቻላል።"
+                )
+                return redirect(url_for("my_orders"))
 
-        # Cancel every item in this order
-        result = db.execute("""
-            UPDATE orders
-            SET status = 'Cancelled'
-            WHERE buyer_id = ?
-              AND status = 'Pending'
-              AND (
-                order_number = ?
-                OR (order_number IS NULL AND id = ?)
-              )
-        """, (session["user_id"], order_number, selected["id"]))
+            # Cancel all rows only if all are still Pending.
+            result = db.execute("""
+                UPDATE orders
+                SET status = 'Cancelled'
+                WHERE buyer_id = ?
+                  AND status = 'Pending'
+                  AND (
+                    order_number = ?
+                    OR (order_number IS NULL AND id = ?)
+                  )
+            """, (
+                session["user_id"],
+                order_number,
+                selected["id"]
+            ))
 
-        if result.rowcount != len(rows):
-            raise Exception("Order changed. Please try again.")
+            if result.rowcount != len(rows):
+                raise ValueError(
+                    "Order changed. Please try again. / "
+                    "የትዕዛዙ ሁኔታ ተቀይሯል። እንደገና ይሞክሩ።"
+                )
 
-        # Return stock once for each item
-        for row in rows:
+            # Return stock only once for each order item.
+            for row in rows:
 
-            if not row["stock_returned"] and row["product_id"]:
+                if row["stock_returned"]:
+                    continue
 
-                db.execute("""
+                if not row["product_id"]:
+                    continue
+
+                stock_result = db.execute("""
                     UPDATE products
                     SET
                         stock_quantity = (
@@ -3200,14 +3229,31 @@ def cancel_order(order_id):
                     row["product_id"]
                 ))
 
+                if stock_result.rowcount != 1:
+                    raise ValueError(
+                        "Product stock could not be restored. / "
+                        "የዕቃው ክምችት መመለስ አልተቻለም።"
+                    )
+
                 db.execute("""
                     UPDATE orders
                     SET stock_returned = 1
                     WHERE id = ?
+                      AND stock_returned = 0
                 """, (row["id"],))
 
-    flash("Entire order cancelled. All item stocks returned.")
-    return redirect(url_for("my_orders"))
+        flash(
+            "Entire order cancelled. All item stocks returned. / "
+            "ትዕዛዙ ተሰርዟል። የዕቃዎቹ ክምችት ተመልሷል።"
+        )
+
+        return redirect(url_for("my_orders"))
+
+    except (ValueError, TypeError, sqlite3.Error) as error:
+        flash(
+            "Cancellation failed / መሰረዝ አልተሳካም: " + str(error)
+        )
+        return redirect(url_for("my_orders"))
 
 
 # ---------------- SELLER ORDERS ----------------
