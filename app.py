@@ -1456,9 +1456,18 @@ def add_product():
                         f"Row {i + 1}: Enter wholesale price."
                     )
 
-                if wholesale_price > 0 and wholesale_price > unit_price:
+                # Retail-only products do not use a wholesale price.
+                if "Retail" in sale_type and "Both" not in sale_type:
+                    wholesale_price = 0.0
+
+                # Compare wholesale and retail prices only when both selling
+                # options are enabled. Wholesale-only products have no retail
+                # selling price to compare against.
+                if "Both" in sale_type and wholesale_price > unit_price:
                     raise ValueError(
-                        f"Row {i + 1}: Wholesale price cannot exceed retail price."
+                        f"Row {i + 1}: For Both selling, wholesale price "
+                        f"must not exceed the retail unit price "
+                        f"({unit_price:,.2f} ETB)."
                     )
 
                 # Validate image.
