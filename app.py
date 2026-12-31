@@ -1823,57 +1823,35 @@ def add_product():
 
       </div>
 
-      
-<div class="card" style="margin-top:15px;">
+      <div class="card" style="margin-top:15px;">
 
-    <h3>Price Summary / የዋጋ ማጠቃለያ</h3>
+        <h3>Price Summary / የዋጋ ማጠቃለያ</h3>
 
-    <div style="overflow-x:auto;">
-        <table style="width:100%; min-width:650px;">
-            <thead>
-                <tr>
-                    <th>Product / ዕቃ</th>
-                    <th>Stock / ብዛት</th>
-                    <th>Unit Price / የአንድ ዋጋ</th>
-                    <th>Whole Item Price / የሙሉ ዕቃ ዋጋ</th>
-                </tr>
-            </thead>
+        <table>
+          <tbody>
+            <tr>
+              <th>Total Products</th>
+              <td id="totalProducts">1</td>
+            </tr>
 
-            <tbody id="productSummaryRows">
-                <tr>
-                    <td colspan="4">No products yet</td>
-                </tr>
-            </tbody>
+            <tr>
+              <th>Total Stock Quantity</th>
+              <td id="totalStock">1</td>
+            </tr>
+
+           <tr>
+    <th>Grand Retail Total</th>
+    <td id="grandTotal">0.00 ETB</td>
+</tr>
+
+<tr>
+    <th>Grand Wholesale Total</th>
+    <td id="grandWholesaleTotal">0.00 ETB</td>
+</tr>
+          </tbody>
         </table>
-    </div>
 
-    <hr>
-
-    <table style="width:100%;">
-        <tbody>
-            <tr>
-                <th>Total Products / ጠቅላላ ዕቃ</th>
-                <td id="totalProducts">1</td>
-            </tr>
-
-            <tr>
-                <th>Total Stock Quantity / ጠቅላላ ብዛት</th>
-                <td id="totalStock">1</td>
-            </tr>
-
-            <tr>
-                <th>Total Stock Value / የአክሲዮን ጠቅላላ ዋጋ</th>
-                <td id="grandTotal">0.00 ETB</td>
-            </tr>
-
-            <tr>
-                <th>Grand Wholesale Total / የጅምላ ጠቅላላ ዋጋ</th>
-                <td id="grandWholesaleTotal">0.00 ETB</td>
-            </tr>
-        </tbody>
-    </table>
-
-</div>
+      </div>
 
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:15px;">
 
@@ -1921,7 +1899,6 @@ table.querySelectorAll("input, select, textarea").forEach(field => {
         ) + " ETB";
     }
 
-
 function updateTable() {
 
     let grandTotal = 0;
@@ -1930,17 +1907,9 @@ function updateTable() {
 
     const allRows = rows.querySelectorAll(".product-row");
 
-    const summaryRows = document.getElementById("productSummaryRows");
-
-    summaryRows.innerHTML = "";
-
     allRows.forEach((row, index) => {
 
         row.querySelector(".row-number").textContent = index + 1;
-
-        const productName =
-            row.querySelector('input[name="name[]"]').value.trim()
-            || "Product " + (index + 1);
 
         const quantity = parseFloat(
             row.querySelector(".stock-quantity").value
@@ -1952,12 +1921,10 @@ function updateTable() {
 
         const method = row.querySelector(".pricing-method").value;
 
-        // Calculate unit price.
         const unitPrice = method === "total_stock"
             ? (quantity > 0 ? enteredPrice / quantity : 0)
             : enteredPrice;
 
-        // Whole item price = quantity × unit price.
         const retailTotal = quantity * unitPrice;
 
         const saleType = row.querySelector(".sale-type").value;
@@ -1983,39 +1950,17 @@ function updateTable() {
             ? quantity * wholesaleUnitPrice
             : 0;
 
-        // Update product table totals.
         row.querySelector(".row-total").textContent =
             formatMoney(retailTotal);
 
         row.querySelector(".row-wholesale-total").textContent =
             formatMoney(wholesaleTotal);
 
-        // Add product to Price Summary.
-        const tr = document.createElement("tr");
-
-        const values = [
-            productName,
-            quantity.toLocaleString("en-US"),
-            formatMoney(unitPrice),
-            formatMoney(retailTotal)
-        ];
-
-        values.forEach(value => {
-            const td = document.createElement("td");
-            td.textContent = value;
-            tr.appendChild(td);
-        });
-
-        summaryRows.appendChild(tr);
-
-        // Calculate grand totals.
         grandTotal += retailTotal;
         grandWholesaleTotal += wholesaleTotal;
         totalStock += quantity;
-
     });
 
-    // Update summary.
     document.getElementById("totalProducts").textContent =
         allRows.length;
 
@@ -2027,9 +1972,7 @@ function updateTable() {
 
     document.getElementById("grandWholesaleTotal").textContent =
         formatMoney(grandWholesaleTotal);
-
 }
-
 
     document.getElementById("addRow").addEventListener("click", function() {
 
@@ -2108,124 +2051,6 @@ newRow.querySelector(".row-wholesale-total").textContent =
     )
 
 
-    
-# ============================================================
-# FAST EXCHANGE ADDIS
-# SHOPPING CART + CHECKOUT + ORDERS
-# ============================================================
-
-
-# ---------------- COMMON HELPERS ----------------
-
-def get_available_stock(product):
-    """Return the correct available stock from either stock column."""
-    try:
-        stock_quantity = float(product["stock_quantity"] or 0)
-    except (TypeError, ValueError, OverflowError):
-        stock_quantity = 0
-
-    try:
-        stock = float(product["stock"] or 0)
-    except (TypeError, ValueError, OverflowError):
-        stock = 0
-
-    return stock_quantity if stock_quantity > 0 else stock
-
-
-def get_actual_seller_id(product):
-    """Support both old and new seller ID columns."""
-    return product["user_id"] or product["seller_id"]
-
-
-def get_order_number(order):
-    return order["order_number"] or f"ORD-{order['id']:06d}"
-
-
-def restore_product_stock(db, order_item):
-    """Restore stock once when an order is cancelled or rejected."""
-
-    if order_item["stock_returned"]:
-        return
-
-    product_id = order_item["product_id"]
-
-    if not product_id:
-        db.execute("""
-            UPDATE orders
-            SET stock_returned = 1
-            WHERE id = ?
-        """, (order_item["id"],))
-        return
-
-    quantity = float(order_item["quantity"] or 0)
-
-    if not is_finite_positive(quantity):
-        raise ValueError("Invalid order quantity. Stock was not restored.")
-
-    stock_expression = """
-        CASE
-            WHEN COALESCE(stock_quantity, 0) > 0
-            THEN stock_quantity
-            ELSE COALESCE(stock, 0)
-        END
-    """
-
-    result = db.execute(f"""
-        UPDATE products
-        SET
-            stock_quantity = ({stock_expression}) + ?,
-            stock = ({stock_expression}) + ?
-        WHERE id = ?
-    """, (
-        quantity,
-        quantity,
-        product_id
-    ))
-
-    if result.rowcount != 1:
-        raise ValueError(
-            "Product stock could not be restored. "
-            "/ የዕቃውን ክምችት መመለስ አልተቻለም።"
-        )
-
-    db.execute("""
-        UPDATE orders
-        SET stock_returned = 1
-        WHERE id = ?
-          AND COALESCE(stock_returned, 0) = 0
-    """, (order_item["id"],))
-
-
-def get_order_items(db, order_number, selected_id, user_id, user_column):
-    """Get all items belonging to one order."""
-
-    if order_number:
-        query = f"""
-            SELECT id, order_number, product_id, quantity,
-                   status, stock_returned
-            FROM orders
-            WHERE {user_column} = ?
-              AND order_number = ?
-            ORDER BY id
-        """
-        return db.execute(
-            query, (user_id, order_number)
-        ).fetchall()
-
-    query = f"""
-        SELECT id, order_number, product_id, quantity,
-               status, stock_returned
-        FROM orders
-        WHERE {user_column} = ?
-          AND id = ?
-    """
-    return db.execute(
-        query, (user_id, selected_id)
-    ).fetchall()
-
-
-# ---------------- ADD PRODUCT TO CART ----------------
-
 @app.route("/add-to-cart/<int:product_id>", methods=["POST"])
 @login_required
 def add_to_cart(product_id):
@@ -2233,132 +2058,79 @@ def add_to_cart(product_id):
     with get_db() as db:
         product = db.execute("""
             SELECT *,
-                   COALESCE(user_id, seller_id) AS actual_seller_id,
                    COALESCE(
                        NULLIF(stock_quantity, 0),
                        stock,
                        0
-                   ) AS available_stock
+                   ) AS available_stock,
+                   COALESCE(user_id, seller_id) AS actual_seller_id
             FROM products
             WHERE id = ?
               AND status IN ('Available', 'Active')
         """, (product_id,)).fetchone()
 
-    if not product or float(product["available_stock"] or 0) <= 0:
-        flash(
-            "Product is unavailable or out of stock. "
-            "/ ዕቃው አይገኝም ወይም ክምችቱ አልቋል።"
-        )
+    if not product or product["available_stock"] <= 0:
+        flash("Product is unavailable or out of stock.")
         return redirect(url_for("home"))
 
     if product["actual_seller_id"] == session["user_id"]:
-        flash(
-            "You cannot buy your own product. "
-            "/ የራስዎን ዕቃ መግዛት አይችሉም።"
-        )
-        return redirect(url_for(
-            "product_detail", product_id=product_id
-        ))
+        flash("You cannot buy your own product.")
+        return redirect(url_for("product_detail", product_id=product_id))
 
     try:
         quantity = float(request.form.get("quantity", "1"))
-
         if not is_finite_positive(quantity):
             raise ValueError()
-
-        sale_type = (
-            product["sale_type"]
-            or product["selling_type"]
-            or "Retail"
-        )
-
+        sale_type = product["sale_type"] or product["selling_type"] or "Retail"
         minimum_qty = float(
             product["wholesale_min_quantity"]
             or product["min_wholesale_qty"]
             or 1
         )
-
-        if (
-            "Wholesale" in sale_type
-            and "Both" not in sale_type
-            and quantity < minimum_qty
-        ):
-            raise ValueError(
-                f"Minimum wholesale quantity is {minimum_qty:g}. "
-                f"/ ዝቅተኛው የጅምላ መጠን {minimum_qty:g} ነው።"
-            )
-
+        if "Wholesale" in sale_type and "Both" not in sale_type and quantity < minimum_qty:
+            raise ValueError(f"Minimum wholesale quantity is {minimum_qty:g}.")
     except (ValueError, TypeError, OverflowError) as error:
         flash(str(error) or "Enter a valid quantity.")
-        return redirect(url_for(
-            "product_detail", product_id=product_id
-        ))
+        return redirect(url_for("product_detail", product_id=product_id))
 
-    cart_data = session.get("cart", {})
+    cart = session.get("cart", {})
 
-    if not isinstance(cart_data, dict):
-        cart_data = {}
-
-    # One cart can contain products from one seller only.
+    # Check that all cart products belong to the same seller.
     with get_db() as db:
-
-        for existing_id in list(cart_data.keys()):
-
-            try:
-                existing_id = int(existing_id)
-            except (TypeError, ValueError):
-                continue
+        for existing_id in cart.keys():
 
             existing = db.execute("""
                 SELECT COALESCE(user_id, seller_id) AS seller_id
                 FROM products
                 WHERE id = ?
-            """, (existing_id,)).fetchone()
+            """, (int(existing_id),)).fetchone()
 
-            if (
-                existing
-                and existing["seller_id"] != product["actual_seller_id"]
-            ):
+            if existing and existing["seller_id"] != product["actual_seller_id"]:
                 flash(
                     "Please checkout your current seller's products first. "
-                    "One cart can contain products from one seller only. "
-                    "/ እባክዎ የአሁኑን ሻጭ ዕቃዎች መጀመሪያ ይጨርሱ።"
+                    "One cart can contain products from one seller only."
                 )
                 return redirect(url_for("cart"))
 
     key = str(product_id)
-
     try:
-        old_quantity = float(cart_data.get(key, 0) or 0)
-        new_quantity = old_quantity + quantity
+        new_quantity = float(cart.get(key, 0)) + quantity
     except (TypeError, ValueError, OverflowError):
         new_quantity = quantity
 
     if not is_finite_positive(new_quantity):
         flash("Invalid cart quantity.")
-        return redirect(url_for(
-            "product_detail", product_id=product_id
-        ))
+        return redirect(url_for("product_detail", product_id=product_id))
 
-    if new_quantity > float(product["available_stock"] or 0):
-        flash(
-            "Quantity exceeds available stock. "
-            "/ ያስገቡት ብዛት ከቀረው ክምችት በላይ ነው።"
-        )
-        return redirect(url_for(
-            "product_detail", product_id=product_id
-        ))
+    if new_quantity > product["available_stock"]:
+        flash("Quantity exceeds available stock.")
+        return redirect(url_for("product_detail", product_id=product_id))
 
-    cart_data[key] = new_quantity
-
-    session["cart"] = cart_data
+    cart[key] = new_quantity
+    session["cart"] = cart
     session.modified = True
 
-    flash(
-        product["name"]
-        + " added to cart. / ወደ ቅርጫት ተጨምሯል።"
-    )
-
+    flash(product["name"] + " added to cart.")
     return redirect(url_for("cart"))
 
 
@@ -2370,85 +2142,58 @@ def cart():
 
     cart_data = session.get("cart", {})
     cart_items = []
-    grand_total = 0.0
+    grand_total = 0
 
-    if not isinstance(cart_data, dict):
-        cart_data = {}
+    if cart_data:
+        with get_db() as db:
 
-    with get_db() as db:
+            for product_id, quantity in cart_data.items():
 
-        for product_id, saved_quantity in cart_data.items():
+                product = db.execute("""
+                    SELECT *,
+                           COALESCE(
+                               NULLIF(stock_quantity, 0),
+                               stock,
+                               0
+                           ) AS available_stock
+                    FROM products
+                    WHERE id = ?
+                      AND status IN ('Available', 'Active')
+                """, (int(product_id),)).fetchone()
 
-            try:
-                product_id = int(product_id)
-                quantity = float(saved_quantity or 0)
-            except (TypeError, ValueError, OverflowError):
-                continue
+                if not product:
+                    continue
 
-            if not is_finite_positive(quantity):
-                continue
+                try:
+                    quantity = float(quantity or 0)
+                except (TypeError, ValueError, OverflowError):
+                    continue
 
-            product = db.execute("""
-                SELECT *,
-                       COALESCE(
-                           NULLIF(stock_quantity, 0),
-                           stock,
-                           0
-                       ) AS available_stock
-                FROM products
-                WHERE id = ?
-                  AND status IN ('Available', 'Active')
-            """, (product_id,)).fetchone()
+                if not is_finite_positive(quantity):
+                    continue
 
-            if not product:
-                continue
+                try:
+                    unit_price = calculate_product_unit_price(
+                        product, quantity
+                    )
+                except ValueError:
+                    unit_price = float(product["price"] or 0)
 
-            available_stock = float(
-                product["available_stock"] or 0
-            )
+                line_total = unit_price * quantity
+                grand_total += line_total
 
-            if available_stock <= 0:
-                continue
-
-            if quantity > available_stock:
-                quantity = available_stock
-
-            try:
-                unit_price = calculate_product_unit_price(
-                    product, quantity
-                )
-            except (ValueError, TypeError, OverflowError):
-                unit_price = float(product["price"] or 0)
-
-            if (
-                not math.isfinite(unit_price)
-                or unit_price <= 0
-            ):
-                continue
-
-            line_total = unit_price * quantity
-
-            if not math.isfinite(line_total):
-                continue
-
-            grand_total += line_total
-
-            cart_items.append({
-                "id": product["id"],
-                "name": product["name"],
-                "image": product["image"],
-                "quantity": quantity,
-                "unit": product["unit"] or "Piece",
-                "package_size": product["package_size"] or 1,
-                "package_unit": (
-                    product["package_unit"]
-                    or product["unit"]
-                    or "Piece"
-                ),
-                "price": unit_price,
-                "total": line_total,
-                "stock": available_stock
-            })
+                cart_items.append({
+                    "id": product["id"],
+                    "name": product["name"],
+                    "image": product["image"],
+                    "quantity": quantity,
+                    "unit": product["unit"] or "Piece",
+                    "package_size": product["package_size"] or 1,
+                    "package_unit": product["package_unit"] or product["unit"] or "Piece",
+                    "price": unit_price,
+                    "total": line_total,
+                    "stock": product["available_stock"]
+                })
 
     return page("Shopping Cart / የግዢ ቅርጫት", """
 
@@ -2459,13 +2204,15 @@ def cart():
       {% if cart_items %}
 
       <div class="table-responsive">
+
         <table>
+
           <thead>
             <tr>
               <th>Product / ዕቃ</th>
               <th>Image / ምስል</th>
               <th>Unit Price / የአንድ መለኪያ ዋጋ</th>
-              <th>Package Size / የጥቅል መጠን</th>
+              <th>Package Size</th>
               <th>Quantity / ብዛት</th>
               <th>Total / ጠቅላላ</th>
               <th>Action / ተግባር</th>
@@ -2473,7 +2220,9 @@ def cart():
           </thead>
 
           <tbody>
+
             {% for item in cart_items %}
+
             <tr>
 
               <td><b>{{ item.name }}</b></td>
@@ -2496,12 +2245,10 @@ def cart():
                 / {{ item.unit }}
               </td>
 
-              <td>
-                {{ item.package_size }} {{ item.package_unit }}
-                / {{ item.unit }}
-              </td>
+              <td>{{ item.package_size }} {{ item.package_unit }} / {{ item.unit }}</td>
 
               <td>
+
                 <form method="POST"
                       action="{{ url_for(
                           'update_cart',
@@ -2520,7 +2267,9 @@ def cart():
                   <button type="submit">
                     Update / አዘምን
                   </button>
+
                 </form>
+
               </td>
 
               <td class="price">
@@ -2528,43 +2277,55 @@ def cart():
               </td>
 
               <td>
+
                 <form method="POST"
                       action="{{ url_for(
                           'remove_from_cart',
                           product_id=item.id
                       ) }}"
                       onsubmit="return confirm(
-                        'Remove this product? / ይህን ዕቃ ማስወገድ ይፈልጋሉ?'
+                          'Remove this product? / ይህን ዕቃ ማስወገድ ይፈልጋሉ?'
                       );">
 
                   <button type="submit" class="btn-danger">
                     Remove / አስወግድ
                   </button>
+
                 </form>
+
               </td>
 
             </tr>
+
             {% endfor %}
+
           </tbody>
+
         </table>
+
       </div>
 
       <div class="cart-total">
+
         Grand Total / ጠቅላላ ዋጋ:
+
         {{ "{:,.2f}".format(grand_total) }} ETB
+
       </div>
 
       <div class="cart-actions">
+
         <a href="/" class="btn btn-secondary">
           Continue Shopping / ግዢውን ቀጥል
         </a>
+
       </div>
 
       <hr>
 
       <h3>Checkout / ትዕዛዝ ማስገባት</h3>
 
-      <form method="POST" action="{{ url_for('checkout') }}">
+      <form method="POST" action="/checkout">
 
         <label>
           Message to Seller / ለሻጩ መልዕክት
@@ -2576,7 +2337,7 @@ def cart():
 
         <button type="submit"
                 onclick="return confirm(
-                  'Confirm your order? / ትዕዛዝዎን ያረጋግጡ?'
+                    'Confirm your order? / ትዕዛዝዎን ያረጋግጡ?'
                 );">
           Confirm Checkout / ትዕዛዝ አረጋግጥ
         </button>
@@ -2604,62 +2365,94 @@ def cart():
 
     """, cart_items=cart_items, grand_total=grand_total)
 
+    
 
-# ---------------- UPDATE CART ----------------
+# ---------------- UPDATE CART QUANTITY ----------------
 
 @app.route("/update-cart/<int:product_id>", methods=["POST"])
 @login_required
 def update_cart(product_id):
 
     try:
-        quantity = int(request.form.get("quantity", 1))
+        quantity = float(request.form.get("quantity", "0"))
 
-        if quantity <= 0:
-            flash("Quantity must be greater than zero. / ብዛት ከዜሮ በላይ መሆን አለበት።")
-            return redirect(url_for("cart"))
+        if not is_finite_positive(quantity):
+            raise ValueError()
 
-        with get_db() as db:
+    except (ValueError, TypeError, OverflowError):
+        flash("Invalid quantity / የተሳሳተ ብዛት አስገብተዋል።")
+        return redirect(url_for("cart"))
 
-            product = db.execute("""
-                SELECT id, name, stock, stock_quantity
-                FROM products
-                WHERE id = ?
-            """, (product_id,)).fetchone()
+    with get_db() as db:
 
-            if not product:
-                flash("Product not found. / ዕቃው አልተገኘም።")
-                return redirect(url_for("cart"))
+        product = db.execute("""
+            SELECT
+                sale_type,
+                selling_type,
+                wholesale_min_quantity,
+                min_wholesale_qty,
+                COALESCE(
+                    NULLIF(stock_quantity, 0),
+                    stock,
+                    0
+                ) AS available_stock
+            FROM products
+            WHERE id = ?
+              AND status IN ('Available', 'Active')
+        """, (product_id,)).fetchone()
 
-            available_stock = product["stock_quantity"]
+    if not product:
+        flash("Product unavailable / ዕቃው አይገኝም።")
+        return redirect(url_for("cart"))
 
-            if available_stock is None or available_stock <= 0:
-                available_stock = product["stock"]
+    if quantity > product["available_stock"]:
+        flash("Quantity exceeds stock / ያስገቡት ብዛት ከቀረው እቃ በላይ ነው።")
+        return redirect(url_for("cart"))
 
-            if quantity > available_stock:
-                flash(
-                    f"Only {available_stock} units available. "
-                    "/ ያለው ክምችት ይህ ብቻ ነው።"
-                )
-                return redirect(url_for("cart"))
+    sale_type = (
+        product["sale_type"]
+        or product["selling_type"]
+        or "Retail"
+    )
 
-            cart_data = session.get("cart", {})
-            key = str(product_id)
+    try:
+        minimum_qty = float(
+            product["wholesale_min_quantity"]
+            or product["min_wholesale_qty"]
+            or 1
+        )
+    except (TypeError, ValueError, OverflowError):
+        minimum_qty = 1
 
-            if key not in cart_data:
-                flash("Product not found in cart. / ዕቃው በቅርጫት ውስጥ የለም።")
-                return redirect(url_for("cart"))
+    if (
+        "Wholesale" in sale_type
+        and "Both" not in sale_type
+        and quantity < minimum_qty
+    ):
+        flash(
+            f"Minimum wholesale quantity is {minimum_qty:g}. "
+            f"/ ዝቅተኛው የጅምላ መጠን {minimum_qty:g} ነው።"
+        )
+        return redirect(url_for("cart"))
 
-            cart_data[key] = quantity
+    cart_data = session.get("cart", {})
+    if not isinstance(cart_data, dict):
+        cart_data = {}
+    key = str(product_id)
 
-            session["cart"] = cart_data
-            session.modified = True
+    if key not in cart_data:
+        flash("Product not in cart / ዕቃው በቅርጫት ውስጥ የለም።")
+        return redirect(url_for("cart"))
 
-            flash("Cart updated successfully! / ቅርጫቱ በተሳካ ሁኔታ ተዘምኗል።")
+    cart_data[key] = quantity
 
-    except (ValueError, TypeError):
-        flash("Invalid quantity. / የተሳሳተ ብዛት።")
+    session["cart"] = cart_data
+    session.modified = True
+
+    flash("Cart updated successfully / ቅርጫቱ በተሳካ ሁኔታ ተዘምኗል።")
 
     return redirect(url_for("cart"))
+
 
 # ---------------- REMOVE PRODUCT FROM CART ----------------
 
@@ -2668,24 +2461,22 @@ def update_cart(product_id):
 def remove_from_cart(product_id):
 
     cart_data = session.get("cart", {})
-    key = str(product_id)
+    if not isinstance(cart_data, dict):
+        cart_data = {}
 
-    if not isinstance(cart_data, dict) or key not in cart_data:
-        flash(
-            "Product not found in cart / ዕቃው በቅርጫት ውስጥ አልተገኘም።"
-        )
+    if str(product_id) not in cart_data:
+        flash("Product not found in cart / ዕቃው በቅርጫት ውስጥ አልተገኘም።")
         return redirect(url_for("cart"))
 
-    cart_data.pop(key, None)
+    cart_data.pop(str(product_id), None)
 
     session["cart"] = cart_data
     session.modified = True
 
-    flash(
-        "Product removed / ዕቃው ከቅርጫት ተወግዷል።"
-    )
+    flash("Product removed / ዕቃው ከቅርጫት ተወግዷል።")
 
     return redirect(url_for("cart"))
+
 
 
 # ---------------- CHECKOUT ALL CART ITEMS ----------------
@@ -2697,13 +2488,10 @@ def checkout():
     cart_data = session.get("cart", {})
 
     if not isinstance(cart_data, dict) or not cart_data:
-        flash(
-            "Your shopping cart is empty. / የግዢ ቅርጫትዎ ባዶ ነው።"
-        )
+        flash("Your shopping cart is empty. / የግዢ ጋሪዎ ባዶ ነው።")
         return redirect(url_for("cart"))
 
     message = request.form.get("message", "").strip()
-
     if len(message) > 2000:
         flash("Message is too long. / መልዕክቱ በጣም ረጅም ነው።")
         return redirect(url_for("cart"))
@@ -2719,1308 +2507,8 @@ def checkout():
     try:
         with get_db() as db:
 
-            # Lock the SQLite database for this checkout transaction.
+            # Lock the SQLite database before validating and changing stock.
             db.execute("BEGIN IMMEDIATE")
-
-            buyer = db.execute("""
-                SELECT id, name, phone
-                FROM users
-                WHERE id = ?
-            """, (session["user_id"],)).fetchone()
-
-            if not buyer:
-                raise ValueError(
-                    "Please login again. / እባክዎ እንደገና ይግቡ።"
-                )
-
-            products_to_order = []
-            seller_id = None
-            grand_total = 0.0
-
-            # Validate every product before changing stock.
-            for saved_id, saved_quantity in cart_data.items():
-
-                try:
-                    product_id = int(saved_id)
-                    quantity = float(saved_quantity)
-                except (TypeError, ValueError, OverflowError):
-                    raise ValueError(
-                        "Invalid product or quantity. / "
-                        "የዕቃ ወይም የብዛት መረጃ ትክክል አይደለም።"
-                    )
-
-                if not is_finite_positive(quantity):
-                    raise ValueError(
-                        "Invalid quantity. / የዕቃው ብዛት ትክክል አይደለም።"
-                    )
-
-                product = db.execute("""
-                    SELECT *,
-                           COALESCE(user_id, seller_id) AS actual_seller_id,
-                           COALESCE(
-                               NULLIF(stock_quantity, 0),
-                               stock,
-                               0
-                           ) AS available_stock
-                    FROM products
-                    WHERE id = ?
-                      AND status IN ('Available', 'Active')
-                """, (product_id,)).fetchone()
-
-                if not product:
-                    raise ValueError(
-                        "A cart product is unavailable. / "
-                        "በጋሪው ውስጥ ያለ አንድ ዕቃ አይገኝም።"
-                    )
-
-                if product["actual_seller_id"] == session["user_id"]:
-                    raise ValueError(
-                        "You cannot order your own product. / "
-                        "የራስዎን ዕቃ ማዘዝ አይችሉም።"
-                    )
-
-                available_stock = float(
-                    product["available_stock"] or 0
-                )
-
-                if quantity > available_stock:
-                    raise ValueError(
-                        str(product["name"])
-                        + " does not have enough stock. / "
-                        "ይህ ዕቃ በቂ ክምችት የለውም።"
-                    )
-
-                # One checkout can contain products from one seller.
-                if seller_id is None:
-                    seller_id = product["actual_seller_id"]
-
-                elif seller_id != product["actual_seller_id"]:
-                    raise ValueError(
-                        "One order can contain products from one seller only. / "
-                        "በአንድ ትዕዛዝ ከአንድ ሻጭ ብቻ መግዛት ይቻላል።"
-                    )
-
-                unit_price = calculate_product_unit_price(
-                    product, quantity
-                )
-
-                total_price = unit_price * quantity
-
-                if (
-                    not math.isfinite(unit_price)
-                    or not math.isfinite(total_price)
-                    or unit_price <= 0
-                    or total_price <= 0
-                ):
-                    raise ValueError(
-                        "Invalid order price. / የትዕዛዙ ዋጋ ትክክል አይደለም።"
-                    )
-
-                grand_total += total_price
-
-                products_to_order.append({
-                    "product_id": product_id,
-                    "quantity": quantity,
-                    "unit_price": unit_price,
-                    "total_price": total_price
-                })
-
-            if not products_to_order:
-                raise ValueError(
-                    "Your cart has no valid products. / "
-                    "በጋሪው ውስጥ ትክክለኛ ዕቃ የለም።"
-                )
-
-            if not math.isfinite(grand_total) or grand_total <= 0:
-                raise ValueError("Invalid checkout total.")
-
-            order_number = None
-
-            # Reduce stock and insert all order items.
-            for item in products_to_order:
-
-                result = db.execute(f"""
-                    UPDATE products
-                    SET
-                        stock_quantity = ({stock_expression}) - ?,
-                        stock = ({stock_expression}) - ?
-                    WHERE id = ?
-                      AND status IN ('Available', 'Active')
-                      AND ({stock_expression}) >= ?
-                """, (
-                    item["quantity"],
-                    item["quantity"],
-                    item["product_id"],
-                    item["quantity"]
-                ))
-
-                if result.rowcount != 1:
-                    raise ValueError(
-                        "Stock changed. Please check your cart again. / "
-                        "የዕቃው ክምችት ተቀይሯል። ጋሪዎን እንደገና ያረጋግጡ።"
-                    )
-
-                cursor = db.execute("""
-                    INSERT INTO orders
-                    (
-                        order_number,
-                        product_id,
-                        buyer_id,
-                        seller_id,
-                        quantity,
-                        unit_price,
-                        total_price,
-                        total_amount,
-                        message,
-                        buyer_name,
-                        buyer_phone,
-                        status,
-                        stock_returned
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 0)
-                """, (
-                    order_number,
-                    item["product_id"],
-                    session["user_id"],
-                    seller_id,
-                    item["quantity"],
-                    item["unit_price"],
-                    item["total_price"],
-                    item["total_price"],
-                    message,
-                    buyer["name"],
-                    buyer["phone"]
-                ))
-
-                # Create one order number from the first inserted item.
-                if order_number is None:
-                    order_id = cursor.lastrowid
-                    order_number = f"ORD-{order_id:06d}"
-
-                    db.execute("""
-                        UPDATE orders
-                        SET order_number = ?
-                        WHERE id = ?
-                    """, (order_number, order_id))
-
-        # Transaction committed successfully.
-        session["cart"] = {}
-        session.modified = True
-
-        flash(
-            f"Order submitted successfully! / ትዕዛዝዎ ተልኳል! "
-            f"Order Number: {order_number} | "
-            f"Grand Total: {grand_total:,.2f} ETB"
-        )
-
-        return redirect(url_for("my_orders"))
-
-    except (ValueError, TypeError, OverflowError, sqlite3.Error) as error:
-        flash(
-            "Checkout failed / ትዕዛዙ አልተሳካም: " + str(error)
-        )
-        return redirect(url_for("cart"))
-
-
-# ---------------- PRODUCT DETAILS ----------------
-
-@app.route("/product/<int:product_id>")
-def product_detail(product_id):
-
-    with get_db() as db:
-        product = db.execute("""
-            SELECT products.*,
-                   COALESCE(
-                       users.name,
-                       users.username,
-                       'Seller'
-                   ) AS seller_name,
-                   users.phone AS seller_phone
-            FROM products
-            LEFT JOIN users
-                ON COALESCE(
-                    products.user_id,
-                    products.seller_id
-                ) = users.id
-            WHERE products.id = ?
-        """, (product_id,)).fetchone()
-
-    if not product:
-        return "Product not found", 404
-
-    if product["status"] not in ("Available", "Active"):
-        return "This product is no longer available.", 404
-
-    stock = get_available_stock(product)
-
-    return page("Product Details / የዕቃ ዝርዝር", """
-
-    <div class="card">
-
-      {% if p.image %}
-        <img
-          style="width:100%;max-height:400px;object-fit:contain"
-          src="{{ url_for('static', filename='uploads/' + p.image) }}"
-          alt="{{ p.name }}">
-      {% endif %}
-
-      <h1>{{ p.name }}</h1>
-
-      <p>
-        <b>Unit Price / የአንድ መለኪያ ዋጋ:</b>
-        {{ "{:,.2f}".format(p.price or 0) }}
-        ETB / {{ p.unit or "Piece" }}
-      </p>
-
-      <p class="price">
-        <b>Whole Item Price / የሁሉም ክምችት ዋጋ:</b>
-        {{ "{:,.2f}".format(
-            (p.price or 0) * stock
-        ) }} ETB
-      </p>
-
-      {% if p.wholesale_price and p.wholesale_price > 0 %}
-        <p>
-          <b>Wholesale Price / የጅምላ ዋጋ:</b>
-          {{ "{:,.2f}".format(p.wholesale_price) }}
-          ETB / {{ p.unit or "Piece" }}
-        </p>
-
-        <p>
-          <b>Minimum Wholesale Quantity / ዝቅተኛ የጅምላ ብዛት:</b>
-          {{ p.wholesale_min_quantity or p.min_wholesale_qty or 1 }}
-          {{ p.unit or "Piece" }}
-        </p>
-      {% endif %}
-
-      <p>
-        <b>Category / ምድብ:</b>
-        {{ p.category }}
-      </p>
-
-      <p>
-        <b>Unit / መለኪያ:</b>
-        {{ p.unit or "Piece" }}
-      </p>
-
-      <p>
-        <b>Package Size / የጥቅል መጠን:</b>
-        {{ p.package_size or 1 }}
-        {{ p.package_unit or p.unit or "Piece" }}
-        / {{ p.unit or "Piece" }}
-      </p>
-
-      <p>
-        <b>Selling Type / የሽያጭ አይነት:</b>
-        {{ p.sale_type or p.selling_type or "Retail" }}
-      </p>
-
-      <p>
-        <b>Available Stock / ያለው ክምችት:</b>
-        {{ stock }} {{ p.unit or "Piece" }}
-      </p>
-
-      <p><b>Description / መግለጫ:</b> {{ p.description }}</p>
-      <p><b>Location / አካባቢ:</b> {{ p.location }}</p>
-
-      <hr>
-
-      <h3>Seller Information / የሻጭ መረጃ</h3>
-
-      <p>{{ p.seller_name }}</p>
-
-      {% if p.seller_phone %}
-        <p>{{ p.seller_phone }}</p>
-
-        <a class="btn" href="tel:{{ p.seller_phone }}">
-          Call Seller / ሻጩን ይደውሉ
-        </a>
-
-        <a class="btn"
-           href="https://wa.me/{{ p.seller_phone|replace('+','')|replace(' ','') }}">
-          WhatsApp Seller
-        </a>
-      {% else %}
-        <p>Seller phone number not available.</p>
-      {% endif %}
-
-      {% if session.get('user_id')
-            and session.get('user_id') != (p.user_id or p.seller_id) %}
-
-        {% if stock > 0 %}
-
-          <hr>
-          <h3>Shopping Cart / የግዢ ቅርጫት</h3>
-
-          <form method="POST"
-                action="{{ url_for('add_to_cart', product_id=p.id) }}">
-
-            <label>
-              Number of packages / የጥቅል ብዛት
-              ({{ p.unit or "Piece" }})
-            </label>
-
-            <input
-              type="number"
-              id="buyerPackageQuantity"
-              name="quantity"
-              min="0.01"
-              max="{{ stock }}"
-              value="1"
-              step="any"
-              required>
-
-            <p id="buyerPackageTotal" class="price"></p>
-
-            <button type="submit" class="btn">
-              🛒 Add to Cart / ወደ ቅርጫት ጨምር
-            </button>
-
-          </form>
-
-          <script>
-          (function () {
-            const q = document.getElementById("buyerPackageQuantity");
-            const out = document.getElementById("buyerPackageTotal");
-
-            const size = {{ (p.package_size or 1)|tojson }};
-            const unit = {{ (p.package_unit or p.unit or "Piece")|tojson }};
-
-            function showPackageTotal() {
-              const count = Number(q.value || 0);
-
-              out.textContent = count > 0
-                ? "Total quantity: "
-                  + (count * size).toLocaleString()
-                  + " " + unit
-                : "";
-            }
-
-            q.addEventListener("input", showPackageTotal);
-            showPackageTotal();
-          })();
-          </script>
-
-          <p>
-            <a class="btn"
-               href="{{ url_for('place_order', product_id=p.id) }}">
-              Order Now / አሁን አዝዝ
-            </a>
-          </p>
-
-        {% else %}
-          <p class="flash">
-            This product is out of stock. / ዕቃው አልቋል።
-          </p>
-        {% endif %}
-
-      {% elif not session.get('user_id') %}
-        <p>
-          <a class="btn" href="{{ url_for('login') }}">
-            Login to Buy / ለመግዛት Login ያድርጉ
-          </a>
-        </p>
-      {% endif %}
-
-      <p>
-        <a href="/" class="btn">
-          Back to Products / ወደ ዕቃዎች ተመለስ
-        </a>
-      </p>
-
-    </div>
-
-    """, p=product, stock=stock)
-
-
-# ---------------- PLACE ORDER: SINGLE PRODUCT ----------------
-
-@app.route("/order/<int:product_id>", methods=["GET", "POST"])
-@login_required
-def place_order(product_id):
-
-    if request.method == "POST":
-
-        message = request.form.get("message", "").strip()
-
-        try:
-            quantity = float(request.form.get("quantity", "1"))
-
-            if not is_finite_positive(quantity):
-                raise ValueError("Enter a valid quantity.")
-
-            if len(message) > 2000:
-                raise ValueError("Message is too long.")
-
-            with get_db() as db:
-
-                db.execute("BEGIN IMMEDIATE")
-
-                product = db.execute("""
-                    SELECT *,
-                           COALESCE(user_id, seller_id) AS actual_seller_id,
-                           COALESCE(
-                               NULLIF(stock_quantity, 0),
-                               stock,
-                               0
-                           ) AS available_stock
-                    FROM products
-                    WHERE id = ?
-                      AND status IN ('Available', 'Active')
-                """, (product_id,)).fetchone()
-
-                if not product:
-                    raise ValueError("Product unavailable.")
-
-                if product["actual_seller_id"] == session["user_id"]:
-                    raise ValueError("You cannot order your own product.")
-
-                if quantity > float(product["available_stock"] or 0):
-                    raise ValueError("Not enough stock available.")
-
-                buyer = db.execute("""
-                    SELECT id, name, phone
-                    FROM users
-                    WHERE id = ?
-                """, (session["user_id"],)).fetchone()
-
-                if not buyer:
-                    raise ValueError("Please login again.")
-
-                unit_price = calculate_product_unit_price(
-                    product, quantity
-                )
-
-                total_price = unit_price * quantity
-
-                if (
-                    not math.isfinite(total_price)
-                    or total_price <= 0
-                ):
-                    raise ValueError("Invalid order total.")
-
-                stock_expression = """
-                    CASE
-                        WHEN COALESCE(stock_quantity, 0) > 0
-                        THEN stock_quantity
-                        ELSE COALESCE(stock, 0)
-                    END
-                """
-
-                result = db.execute(f"""
-                    UPDATE products
-                    SET
-                        stock_quantity = ({stock_expression}) - ?,
-                        stock = ({stock_expression}) - ?
-                    WHERE id = ?
-                      AND status IN ('Available', 'Active')
-                      AND ({stock_expression}) >= ?
-                """, (
-                    quantity,
-                    quantity,
-                    product_id,
-                    quantity
-                ))
-
-                if result.rowcount != 1:
-                    raise ValueError(
-                        "Stock changed. Please try again."
-                    )
-
-                cursor = db.execute("""
-                    INSERT INTO orders
-                    (
-                        product_id,
-                        buyer_id,
-                        seller_id,
-                        quantity,
-                        message,
-                        unit_price,
-                        total_price,
-                        total_amount,
-                        buyer_name,
-                        buyer_phone,
-                        status,
-                        stock_returned
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 0)
-                """, (
-                    product_id,
-                    session["user_id"],
-                    product["actual_seller_id"],
-                    quantity,
-                    message,
-                    unit_price,
-                    total_price,
-                    total_price,
-                    buyer["name"],
-                    buyer["phone"]
-                ))
-
-                order_id = cursor.lastrowid
-                order_number = f"ORD-{order_id:06d}"
-
-                db.execute("""
-                    UPDATE orders
-                    SET order_number = ?
-                    WHERE id = ?
-                """, (order_number, order_id))
-
-            flash(
-                f"Order {order_number} submitted! / ትዕዛዝዎ ተልኳል! "
-                f"Total: {total_price:,.2f} ETB"
-            )
-
-            return redirect(url_for("my_orders"))
-
-        except (ValueError, TypeError, OverflowError, sqlite3.Error) as error:
-            flash("Order failed / ትዕዛዝ አልተሳካም: " + str(error))
-            return redirect(url_for(
-                "place_order", product_id=product_id
-            ))
-
-    with get_db() as db:
-        product = db.execute("""
-            SELECT *,
-                   COALESCE(user_id, seller_id) AS actual_seller_id,
-                   COALESCE(
-                       NULLIF(stock_quantity, 0),
-                       stock,
-                       0
-                   ) AS available_stock
-            FROM products
-            WHERE id = ?
-              AND status IN ('Available', 'Active')
-        """, (product_id,)).fetchone()
-
-    if not product or float(product["available_stock"] or 0) <= 0:
-        flash("Product unavailable or out of stock.")
-        return redirect(url_for("home"))
-
-    if product["actual_seller_id"] == session["user_id"]:
-        flash("You cannot order your own product.")
-        return redirect(url_for("home"))
-
-    return page("Place Order / ትዕዛዝ ያስገቡ", """
-
-    <div class="card">
-
-      <h2>Place Order / ትዕዛዝ ያስገቡ</h2>
-
-      <h3>{{ p.name }}</h3>
-
-      <p>
-        Unit Price / የአንድ መለኪያ ዋጋ:
-        <b>{{ "{:,.2f}".format(p.price or 0) }} ETB / {{ p.unit or "Piece" }}</b>
-      </p>
-
-      <p>
-        Available Stock / ያለው ክምችት:
-        <b>{{ p.available_stock }} {{ p.unit or "Piece" }}</b>
-      </p>
-
-      {% if p.wholesale_price and p.wholesale_price > 0 %}
-        <p>
-          Wholesale Price / የጅምላ ዋጋ:
-          <b>{{ "{:,.2f}".format(p.wholesale_price) }} ETB / {{ p.unit or "Piece" }}</b>
-        </p>
-
-        <p>
-          Minimum Wholesale Quantity / ዝቅተኛ የጅምላ ብዛት:
-          {{ p.wholesale_min_quantity or p.min_wholesale_qty or 1 }}
-          {{ p.unit or "Piece" }}
-        </p>
-      {% endif %}
-
-      <p>
-        Package Size / የጥቅል መጠን:
-        <b>{{ p.package_size or 1 }} {{ p.package_unit or p.unit or "Piece" }}</b>
-        per {{ p.unit or "Piece" }}
-      </p>
-
-      <form method="POST">
-
-        <label>Quantity / የሚፈልጉት ብዛት</label>
-
-        <input
-          type="number"
-          name="quantity"
-          id="orderQuantity"
-          min="0.01"
-          max="{{ p.available_stock }}"
-          step="any"
-          value="1"
-          required>
-
-        <p id="orderTotal" class="price"></p>
-
-        <label>Message to Seller / ለሻጩ መልዕክት</label>
-        <textarea name="message"></textarea>
-
-        <button type="submit">
-          Confirm Order / ትዕዛዝ አረጋግጥ
-        </button>
-
-      </form>
-    </div>
-
-    <script>
-    (function () {
-      const quantityInput = document.getElementById("orderQuantity");
-      const totalDisplay = document.getElementById("orderTotal");
-
-      const retailPrice = {{ (p.price or 0)|tojson }};
-      const wholesalePrice = {{ (p.wholesale_price or 0)|tojson }};
-      const minimumWholesale = {{
-        (p.wholesale_min_quantity or p.min_wholesale_qty or 1)|tojson
-      }};
-      const saleType = {{
-        (p.sale_type or p.selling_type or "Retail")|tojson
-      }};
-      const unit = {{ (p.unit or "Piece")|tojson }};
-      const packageSize = {{ (p.package_size or 1)|tojson }};
-      const packageUnit = {{
-        (p.package_unit or p.unit or "Piece")|tojson
-      }};
-
-      function calculateOrder() {
-        const quantity = Number(quantityInput.value);
-        let price = retailPrice;
-
-        if (
-          saleType.includes("Wholesale")
-          && !saleType.includes("Both")
-        ) {
-          price = wholesalePrice > 0
-            ? wholesalePrice
-            : retailPrice;
-
-        } else if (
-          saleType.includes("Both")
-          && quantity >= minimumWholesale
-          && wholesalePrice > 0
-        ) {
-          price = wholesalePrice;
-        }
-
-        if (quantity > 0) {
-          totalDisplay.textContent =
-            "Unit Price: " + price.toFixed(2) + " ETB / " + unit
-            + " | Total Price: " + (quantity * price).toFixed(2) + " ETB"
-            + " | Total Quantity: "
-            + (quantity * packageSize).toLocaleString()
-            + " " + packageUnit;
-        } else {
-          totalDisplay.textContent = "";
-        }
-      }
-
-      quantityInput.addEventListener("input", calculateOrder);
-      calculateOrder();
-    })();
-    </script>
-
-    """, p=product)
-
-
-# ---------------- BUYER ORDERS ----------------
-
-@app.route("/my-orders")
-@login_required
-def my_orders():
-
-    with get_db() as db:
-        rows = db.execute("""
-            SELECT orders.*,
-                   products.name AS product_name,
-                   products.price AS product_price,
-                   products.unit,
-                   products.package_size,
-                   products.package_unit,
-                   users.name AS seller_name
-            FROM orders
-            LEFT JOIN products
-                ON orders.product_id = products.id
-            LEFT JOIN users
-                ON orders.seller_id = users.id
-            WHERE orders.buyer_id = ?
-            ORDER BY orders.id DESC
-        """, (session["user_id"],)).fetchall()
-
-    grouped = {}
-
-    for order in rows:
-
-        number = get_order_number(order)
-
-        # Legacy orders without order_number remain separate.
-        group_key = (
-            order["order_number"]
-            if order["order_number"]
-            else f"LEGACY-{order['id']}"
-        )
-
-        if group_key not in grouped:
-            grouped[group_key] = {
-                "order_number": number,
-                "created_at": order["created_at"],
-                "seller_name": order["seller_name"],
-                "status": order["status"],
-                "items": [],
-                "grand_total": 0.0
-            }
-
-        unit_price = (
-            order["unit_price"]
-            if order["unit_price"] and order["unit_price"] > 0
-            else (order["product_price"] or 0)
-        )
-
-        line_total = (
-            order["total_amount"]
-            if order["total_amount"] and order["total_amount"] > 0
-            else (
-                order["total_price"]
-                if order["total_price"] and order["total_price"] > 0
-                else unit_price * order["quantity"]
-            )
-        )
-
-        grouped[group_key]["items"].append({
-            "id": order["id"],
-            "product_name": (
-                order["product_name"]
-                or "Product no longer available"
-            ),
-            "quantity": order["quantity"],
-            "unit": order["unit"] or "Piece",
-            "package_size": order["package_size"] or 1,
-            "package_unit": (
-                order["package_unit"]
-                or order["unit"]
-                or "Piece"
-            ),
-            "unit_price": unit_price,
-            "line_total": line_total
-        })
-
-        grouped[group_key]["grand_total"] += line_total
-
-    orders = list(grouped.values())
-
-    return page("My Orders / የእኔ ትዕዛዞች", """
-
-    <div class="card">
-
-      <h2>My Orders / የእኔ ትዕዛዞች</h2>
-
-      {% for o in orders %}
-
-        <hr>
-
-        <h3>Order Number: {{ o.order_number }}</h3>
-        <p><b>Order Date / ቀን:</b> {{ o.created_at }}</p>
-        <p><b>Seller / ሻጭ:</b> {{ o.seller_name or "Seller unavailable" }}</p>
-
-        <div style="overflow-x:auto">
-          <table style="width:100%;border-collapse:collapse">
-            <tr>
-              <th>Product / ዕቃ</th>
-              <th>Quantity / ብዛት</th>
-              <th>Package Size / የጥቅል መጠን</th>
-              <th>Unit Price / ዋጋ</th>
-              <th>Total / ጠቅላላ</th>
-            </tr>
-
-            {% for item in o.items %}
-            <tr>
-              <td>{{ item.product_name }}</td>
-              <td>{{ item.quantity }} {{ item.unit }}</td>
-              <td>{{ item.package_size }} {{ item.package_unit }}</td>
-              <td>{{ "{:,.2f}".format(item.unit_price) }} ETB</td>
-              <td>{{ "{:,.2f}".format(item.line_total) }} ETB</td>
-            </tr>
-            {% endfor %}
-          </table>
-        </div>
-
-        <h3>
-          Grand Total / ጠቅላላ:
-          {{ "{:,.2f}".format(o.grand_total) }} ETB
-        </h3>
-
-        <p>
-          Status / ሁኔታ:
-          <b>{{ o.status }}</b>
-        </p>
-
-        {% if o.status == 'Pending' %}
-          <form method="POST"
-                action="{{ url_for(
-                    'cancel_order',
-                    order_id=o.items[0].id
-                ) }}"
-                onsubmit="return confirm(
-                  'Cancel the entire order? / ሙሉ ትዕዛዙን መሰረዝ ይፈልጋሉ?'
-                );">
-
-            <button type="submit" class="btn-danger">
-              Cancel Entire Order / ሙሉ ትዕዛዙን ሰርዝ
-            </button>
-          </form>
-        {% endif %}
-
-      {% else %}
-
-        <p>No orders yet. / እስካሁን ትዕዛዝ የለም።</p>
-
-      {% endfor %}
-
-    </div>
-
-    """, orders=orders)
-
-
-# ---------------- CANCEL ENTIRE ORDER ----------------
-
-@app.route("/cancel-order/<int:order_id>", methods=["POST"])
-@login_required
-def cancel_order(order_id):
-
-    try:
-        with get_db() as db:
-
-            db.execute("BEGIN IMMEDIATE")
-
-            selected = db.execute("""
-                SELECT id, order_number, status
-                FROM orders
-                WHERE id = ?
-                  AND buyer_id = ?
-            """, (
-                order_id,
-                session["user_id"]
-            )).fetchone()
-
-            if not selected:
-                raise ValueError(
-                    "Order not found. / ትዕዛዙ አልተገኘም።"
-                )
-
-            rows = get_order_items(
-                db,
-                selected["order_number"],
-                selected["id"],
-                session["user_id"],
-                "buyer_id"
-            )
-
-            if not rows:
-                raise ValueError("Order items not found.")
-
-            if any(row["status"] != "Pending" for row in rows):
-                raise ValueError(
-                    "Only Pending orders can be cancelled. / "
-                    "Pending የሆኑ ትዕዛዞችን ብቻ መሰረዝ ይቻላል።"
-                )
-
-            # Change all items to Cancelled.
-            for row in rows:
-                result = db.execute("""
-                    UPDATE orders
-                    SET status = 'Cancelled'
-                    WHERE id = ?
-                      AND buyer_id = ?
-                      AND status = 'Pending'
-                """, (
-                    row["id"],
-                    session["user_id"]
-                ))
-
-                if result.rowcount != 1:
-                    raise ValueError(
-                        "Order changed. Please try again."
-                    )
-
-            # Restore every item's stock once.
-            for row in rows:
-                restore_product_stock(db, row)
-
-        flash(
-            "Entire order cancelled. All item stocks returned. / "
-            "ትዕዛዙ ተሰርዟል። የዕቃዎቹ ክምችት ተመልሷል።"
-        )
-
-        return redirect(url_for("my_orders"))
-
-    except (ValueError, TypeError, OverflowError, sqlite3.Error) as error:
-        flash(
-            "Cancellation failed / መሰረዝ አልተሳካም: " + str(error)
-        )
-        return redirect(url_for("my_orders"))
-
-
-# ---------------- SELLER ORDERS ----------------
-
-@app.route("/seller-orders")
-@login_required
-def seller_orders():
-
-    with get_db() as db:
-        rows = db.execute("""
-            SELECT orders.*,
-                   products.name AS product_name,
-                   products.price AS product_price,
-                   products.unit,
-                   products.package_size,
-                   products.package_unit,
-                   COALESCE(
-                       orders.buyer_name,
-                       users.name
-                   ) AS buyer_name,
-                   COALESCE(
-                       orders.buyer_phone,
-                       users.phone
-                   ) AS buyer_phone
-            FROM orders
-            LEFT JOIN products
-                ON orders.product_id = products.id
-            LEFT JOIN users
-                ON orders.buyer_id = users.id
-            WHERE orders.seller_id = ?
-            ORDER BY orders.id DESC
-        """, (session["user_id"],)).fetchall()
-
-    grouped = {}
-
-    for order in rows:
-
-        number = get_order_number(order)
-
-        group_key = (
-            order["order_number"]
-            if order["order_number"]
-            else f"LEGACY-{order['id']}"
-        )
-
-        if group_key not in grouped:
-            grouped[group_key] = {
-                "order_number": number,
-                "created_at": order["created_at"],
-                "buyer_name": order["buyer_name"],
-                "buyer_phone": order["buyer_phone"],
-                "message": order["message"],
-                "status": order["status"],
-                "items": [],
-                "grand_total": 0.0
-            }
-
-        unit_price = (
-            order["unit_price"]
-            if order["unit_price"] and order["unit_price"] > 0
-            else (order["product_price"] or 0)
-        )
-
-        line_total = (
-            order["total_amount"]
-            if order["total_amount"] and order["total_amount"] > 0
-            else (
-                order["total_price"]
-                if order["total_price"] and order["total_price"] > 0
-                else unit_price * order["quantity"]
-            )
-        )
-
-        grouped[group_key]["items"].append({
-            "id": order["id"],
-            "product_name": (
-                order["product_name"]
-                or "Product no longer available"
-            ),
-            "quantity": order["quantity"],
-            "unit": order["unit"] or "Piece",
-            "package_size": order["package_size"] or 1,
-            "package_unit": (
-                order["package_unit"]
-                or order["unit"]
-                or "Piece"
-            ),
-            "unit_price": unit_price,
-            "line_total": line_total
-        })
-
-        grouped[group_key]["grand_total"] += line_total
-
-    orders = list(grouped.values())
-
-    return page("Seller Orders / የሻጭ ትዕዛዞች", """
-
-    <div class="card">
-
-      <h2>Customer Orders / የደንበኞች ትዕዛዝ</h2>
-
-      {% for o in orders %}
-
-        <hr>
-
-        <h3>Order Number: {{ o.order_number }}</h3>
-
-        <p><b>Order Date / ቀን:</b> {{ o.created_at }}</p>
-        <p><b>Buyer / ገዢ:</b> {{ o.buyer_name or "Buyer unavailable" }}</p>
-        <p><b>Phone / ስልክ:</b> {{ o.buyer_phone or "Not provided" }}</p>
-
-        <div style="overflow-x:auto">
-          <table style="width:100%;border-collapse:collapse">
-            <tr>
-              <th>Product / ዕቃ</th>
-              <th>Quantity / ብዛት</th>
-              <th>Package Size / የጥቅል መጠን</th>
-              <th>Unit Price / ዋጋ</th>
-              <th>Total / ጠቅላላ</th>
-            </tr>
-
-            {% for item in o.items %}
-            <tr>
-              <td>{{ item.product_name }}</td>
-              <td>{{ item.quantity }} {{ item.unit }}</td>
-              <td>{{ item.package_size }} {{ item.package_unit }}</td>
-              <td>{{ "{:,.2f}".format(item.unit_price) }} ETB</td>
-              <td>{{ "{:,.2f}".format(item.line_total) }} ETB</td>
-            </tr>
-            {% endfor %}
-          </table>
-        </div>
-
-        <h3>
-          Grand Total / ጠቅላላ:
-          {{ "{:,.2f}".format(o.grand_total) }} ETB
-        </h3>
-
-        <p>
-          Message / መልዕክት:
-          {{ o.message or "No message" }}
-        </p>
-
-        <p>
-          Status / ሁኔታ:
-          <b>{{ o.status }}</b>
-        </p>
-
-        {% if o.status == 'Pending' %}
-
-          <form method="POST"
-                action="{{ url_for(
-                    'update_order',
-                    order_id=o.items[0].id
-                ) }}"
-                style="display:inline">
-
-            <input type="hidden" name="status" value="Accepted">
-
-            <button type="submit">
-              Accept Entire Order / ትዕዛዙን ተቀበል
-            </button>
-          </form>
-
-          <form method="POST"
-                action="{{ url_for(
-                    'update_order',
-                    order_id=o.items[0].id
-                ) }}"
-                style="display:inline"
-                onsubmit="return confirm(
-                  'Reject the entire order? / ሙሉ ትዕዛዙን ውድቅ ያድርጉ?'
-                );">
-
-            <input type="hidden" name="status" value="Rejected">
-
-            <button type="submit" class="btn-danger">
-              Reject Entire Order / ትዕዛዙን ውድቅ አድርግ
-            </button>
-          </form>
-
-        {% elif o.status == 'Accepted' %}
-
-          <form method="POST"
-                action="{{ url_for(
-                    'update_order',
-                    order_id=o.items[0].id
-                ) }}">
-            <input type="hidden" name="status" value="Processing">
-            <button type="submit">
-              Start Processing / ማዘጋጀት ጀምር
-            </button>
-          </form>
-
-        {% elif o.status == 'Processing' %}
-
-          <form method="POST"
-                action="{{ url_for(
-                    'update_order',
-                    order_id=o.items[0].id
-                ) }}">
-            <input type="hidden" name="status" value="Shipped">
-            <button type="submit">
-              Mark as Shipped / ተልኳል ብለህ ምልክት አድርግ
-            </button>
-          </form>
-
-        {% elif o.status == 'Shipped' %}
-
-          <form method="POST"
-                action="{{ url_for(
-                    'update_order',
-                    order_id=o.items[0].id
-                ) }}">
-            <input type="hidden" name="status" value="Delivered">
-            <button type="submit">
-              Mark as Delivered / ደርሷል ብለህ ምልክት አድርግ
-            </button>
-          </form>
-
-        {% endif %}
-
-      {% else %}
-
-        <p>No customer orders yet. / እስካሁን የደንበኛ ትዕዛዝ የለም።</p>
-
-      {% endfor %}
-
-    </div>
-
-    """, orders=orders)
-
-
-# ---------------- UPDATE ENTIRE ORDER STATUS ----------------
-
-@app.route("/update-order/<int:order_id>", methods=["POST"])
-@login_required
-def update_order(order_id):
-
-    new_status = request.form.get("status", "").strip()
-
-    transitions = {
-        "Pending": ["Accepted", "Rejected"],
-        "Accepted": ["Processing"],
-        "Processing": ["Shipped"],
-        "Shipped": ["Delivered"]
-    }
-
-    try:
-        with get_db() as db:
-
-            db.execute("BEGIN IMMEDIATE")
-
-            selected = db.execute("""
-                SELECT id, order_number, status
-                FROM orders
-                WHERE id = ?
-                  AND seller_id = ?
-            """, (
-                order_id,
-                session["user_id"]
-            )).fetchone()
-
-            if not selected:
-                raise ValueError(
-                    "Order not found or you are not allowed to update it."
-                )
-
-            rows = get_order_items(
-                db,
-                selected["order_number"],
-                selected["id"],
-                session["user_id"],
-                "seller_id"
-            )
-
-            if not rows:
-                raise ValueError("Order items not found.")
-
-            current_status = selected["status"]
-
-            # All products in one order must have the same status.
-            if any(row["status"] != current_status for row in rows):
-                raise ValueError(
-                    "Order items have different statuses. Please review this order."
-                )
-
-            if new_status not in transitions.get(current_status, []):
-                raise ValueError(
-                    "This order status change is not allowed."
-                )
-
-            # Update every item in the order.
-            for row in rows:
-
-                result = db.execute("""
-                    UPDATE orders
-                    SET status = ?
-                    WHERE id = ?
-                      AND seller_id = ?
-                      AND status = ?
-                """, (
-                    new_status,
-                    row["id"],
-                    session["user_id"],
-                    current_status
-                ))
-
-                if result.rowcount != 1:
-                    raise ValueError(
-                        "Order update was incomplete. Please try again."
-                    )
-
-            # If seller rejects the order, return all item stocks.
-            if new_status == "Rejected":
-
-                for row in rows:
-                    restore_product_stock(db, row)
-
-        flash(
-            "Entire order updated to "
-            + new_status
-            + ". / ሙሉ ትዕዛዙ ወደ "
-            + new_status
-            + " ተቀይሯል።"
-        )
-
-        return redirect(url_for("seller_orders"))
-
-    except (ValueError, TypeError, OverflowError, sqlite3.Error) as error:
-        flash(
-            "Order update failed / የትዕዛዝ ማሻሻያው አልተሳካም: "
-            + str(error)
-        )
-        return redirect(url_for("seller_orders"))
-    
-
-
-
-# ---------------- CHECKOUT ALL CART ITEMS ----------------
-
-@app.route("/checkout", methods=["POST"])
-@login_required
-def checkout():
-
-    cart_data = session.get("cart", {})
-
-    if not cart_data:
-        flash("Your shopping cart is empty. / የግዢ ጋሪዎ ባዶ ነው።")
-        return redirect(url_for("cart"))
-
-    message = request.form.get("message", "").strip()
-
-    stock_expression = """
-        CASE
-            WHEN COALESCE(stock_quantity, 0) > 0
-            THEN stock_quantity
-            ELSE COALESCE(stock, 0)
-        END
-    """
-
-    try:
-        with get_db() as db:
 
             buyer = db.execute("""
                 SELECT id, name, phone
@@ -4446,6 +2934,9 @@ def place_order(product_id):
     if request.method == "POST":
 
         message = request.form.get("message", "").strip()
+        if len(message) > 2000:
+            flash("Message is too long. / መልዕክቱ በጣም ረጅም ነው።")
+            return redirect(url_for("place_order", product_id=product_id))
 
         try:
             quantity = float(request.form.get("quantity", "1"))
@@ -4478,6 +2969,35 @@ def place_order(product_id):
 
         try:
             with get_db() as db:
+
+                db.execute("BEGIN IMMEDIATE")
+
+                # Re-read the product after acquiring the write lock.
+                p = db.execute("""
+                    SELECT *,
+                           COALESCE(user_id, seller_id) AS actual_seller_id,
+                           COALESCE(
+                               NULLIF(stock_quantity, 0),
+                               stock,
+                               0
+                           ) AS available_stock
+                    FROM products
+                    WHERE id = ?
+                      AND status IN ('Available', 'Active')
+                """, (product_id,)).fetchone()
+
+                if not p:
+                    raise ValueError("Product unavailable.")
+                if p["actual_seller_id"] == session["user_id"]:
+                    raise ValueError("You cannot order your own product.")
+                if quantity > float(p["available_stock"] or 0):
+                    raise ValueError("Not enough stock available.")
+
+                # Recalculate the price from the current product record.
+                unit_price = calculate_product_unit_price(p, quantity)
+                total_price = unit_price * quantity
+                if not math.isfinite(total_price) or total_price <= 0:
+                    raise ValueError("Invalid order total.")
 
                 buyer = db.execute("""
                     SELECT id, name, phone
@@ -4793,6 +3313,8 @@ def cancel_order(order_id):
     try:
         with get_db() as db:
 
+            db.execute("BEGIN IMMEDIATE")
+
             selected = db.execute("""
                 SELECT id, order_number
                 FROM orders
@@ -5089,6 +3611,8 @@ def update_order(order_id):
     }
 
     with get_db() as db:
+
+        db.execute("BEGIN IMMEDIATE")
 
         selected = db.execute("""
             SELECT id, order_number, status
