@@ -2605,98 +2605,61 @@ def cart():
     """, cart_items=cart_items, grand_total=grand_total)
 
 
-# ---------------- UPDATE CART QUANTITY ----------------
+# ---------------- UPDATE CART ----------------
 
 @app.route("/update-cart/<int:product_id>", methods=["POST"])
 @login_required
 def update_cart(product_id):
 
     try:
-        quantity = float(request.form.get("quantity", "0"))
+        quantity = int(request.form.get("quantity", 1))
 
-        if not is_finite_positive(quantity):
-            raise ValueError()
+        if quantity <= 0:
+            flash("Quantity must be greater than zero. / ብዛት ከዜሮ በላይ መሆን አለበት።")
+            return redirect(url_for("cart"))
 
-    except (ValueError, TypeError, OverflowError):
-        flash(
-            "Invalid quantity / የተሳሳተ ብዛት አስገብተዋል።"
-        )
-        return redirect(url_for("cart"))
+        with get_db() as db:
 
-    with get_db() as db:
-        product = db.execute("""
-            SELECT
-                sale_type,
-                selling_type,
-                wholesale_min_quantity,
-                min_wholesale_qty,
-                COALESCE(
-                    NULLIF(stock_quantity, 0),
-                    stock,
-                    0
-                ) AS available_stock
-            FROM products
-            WHERE id = ?
-              AND status IN ('Available', 'Active')
-        """, (product_id,)).fetchone()
+            product = db.execute("""
+                SELECT id, name, stock, stock_quantity
+                FROM products
+                WHERE id = ?
+            """, (product_id,)).fetchone()
 
-    if not product:
-        flash(
-            "Product unavailable / ዕቃው አይገኝም።"
-        )
-        return redirect(url_for("cart"))
+            if not product:
+                flash("Product not found. / ዕቃው አልተገኘም።")
+                return redirect(url_for("cart"))
 
-    if quantity > float(product["available_stock"] or 0):
-        flash(
-            "Quantity exceeds stock / ያስገቡት ብዛት ከክምችቱ በላይ ነው።"
-        )
-        return redirect(url_for("cart"))
+            available_stock = product["stock_quantity"]
 
-    sale_type = (
-        product["sale_type"]
-        or product["selling_type"]
-        or "Retail"
-    )
+            if available_stock is None or available_stock <= 0:
+                available_stock = product["stock"]
 
-    try:
-        minimum_qty = float(
-            product["wholesale_min_quantity"]
-            or product["min_wholesale_qty"]
-            or 1
-        )
-    except (TypeError, ValueError, OverflowError):
-        minimum_qty = 1
+            if quantity > available_stock:
+                flash(
+                    f"Only {available_stock} units available. "
+                    "/ ያለው ክምችት ይህ ብቻ ነው።"
+                )
+                return redirect(url_for("cart"))
 
-    if (
-        "Wholesale" in sale_type
-        and "Both" not in sale_type
-        and quantity < minimum_qty
-    ):
-        flash(
-            f"Minimum wholesale quantity is {minimum_qty:g}. "
-            f"/ ዝቅተኛው የጅምላ መጠን {minimum_qty:g} ነው።"
-        )
-        return redirect(url_for("cart"))
+            cart_data = session.get("cart", {})
+            key = str(product_id)
 
-    cart_data = session.get("cart", {})
-    key = str(product_id)
+            if key not in cart_data:
+                flash("Product not found in cart. / ዕቃው በቅርጫት ውስጥ የለም።")
+                return redirect(url_for("cart"))
 
-    if not isinstance(cart_data, dict) or key not in cart_data:
-        flash(
-            "Product not in cart / ዕቃው በቅርጫት ውስጥ የለም።"
-        )
-        return redirect(url_for("cart"))
+            cart_data[key] = quantity
 
-    cart_data[key] = quantity
-    session["cart"] = cart_data
-    session.modified = True
+            session["cart"] = cart_data
+            session.modified = True
 
-    flash(
-        "Cart updated successfully / ቅርጫቱ በተሳካ ሁኔታ ተዘምኗል።"
-    )
+            flash("Cart updated successfully! / ቅርጫቱ በተሳካ ሁኔታ ተዘምኗል።")
+
+    except (ValueError, TypeError):
+        flash("Invalid quantity. / የተሳሳተ ብዛት።")
 
     return redirect(url_for("cart"))
-
 
 # ---------------- REMOVE PRODUCT FROM CART ----------------
 
@@ -4031,90 +3994,6 @@ def update_order(order_id):
         )
         return redirect(url_for("seller_orders"))
     
-
-# ---------------- UPDATE CART QUANTITY ----------------
-
-@app.route("/update-cart/<int:product_id>", methods=["POST"])
-@login_required
-def update_cart(product_id):
-
-    try:
-        quantity = float(request.form.get("quantity", "0"))
-
-        if not is_finite_positive(quantity):
-            raise ValueError()
-
-    except (ValueError, TypeError, OverflowError):
-        flash("Invalid quantity / የተሳሳተ ብዛት አስገብተዋል።")
-        return redirect(url_for("cart"))
-
-    with get_db() as db:
-
-        product = db.execute("""
-            SELECT
-                sale_type,
-                selling_type,
-                wholesale_min_quantity,
-                min_wholesale_qty,
-                COALESCE(
-                    NULLIF(stock_quantity, 0),
-                    stock,
-                    0
-                ) AS available_stock
-            FROM products
-            WHERE id = ?
-              AND status IN ('Available', 'Active')
-        """, (product_id,)).fetchone()
-
-    if not product:
-        flash("Product unavailable / ዕቃው አይገኝም።")
-        return redirect(url_for("cart"))
-
-    if quantity > product["available_stock"]:
-        flash("Quantity exceeds stock / ያስገቡት ብዛት ከቀረው እቃ በላይ ነው።")
-        return redirect(url_for("cart"))
-
-    sale_type = (
-        product["sale_type"]
-        or product["selling_type"]
-        or "Retail"
-    )
-
-    try:
-        minimum_qty = float(
-            product["wholesale_min_quantity"]
-            or product["min_wholesale_qty"]
-            or 1
-        )
-    except (TypeError, ValueError, OverflowError):
-        minimum_qty = 1
-
-    if (
-        "Wholesale" in sale_type
-        and "Both" not in sale_type
-        and quantity < minimum_qty
-    ):
-        flash(
-            f"Minimum wholesale quantity is {minimum_qty:g}. "
-            f"/ ዝቅተኛው የጅምላ መጠን {minimum_qty:g} ነው።"
-        )
-        return redirect(url_for("cart"))
-
-    cart_data = session.get("cart", {})
-    key = str(product_id)
-
-    if key not in cart_data:
-        flash("Product not in cart / ዕቃው በቅርጫት ውስጥ የለም።")
-        return redirect(url_for("cart"))
-
-    cart_data[key] = quantity
-
-    session["cart"] = cart_data
-    session.modified = True
-
-    flash("Cart updated successfully / ቅርጫቱ በተሳካ ሁኔታ ተዘምኗል።")
-
-    return redirect(url_for("cart"))
 
 
 # ---------------- REMOVE PRODUCT FROM CART ----------------
