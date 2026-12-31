@@ -3996,28 +3996,6 @@ def update_order(order_id):
     
 
 
-# ---------------- REMOVE PRODUCT FROM CART ----------------
-
-@app.route("/remove-from-cart/<int:product_id>", methods=["POST"])
-@login_required
-def remove_from_cart(product_id):
-
-    cart_data = session.get("cart", {})
-
-    if str(product_id) not in cart_data:
-        flash("Product not found in cart / ዕቃው በቅርጫት ውስጥ አልተገኘም።")
-        return redirect(url_for("cart"))
-
-    cart_data.pop(str(product_id), None)
-
-    session["cart"] = cart_data
-    session.modified = True
-
-    flash("Product removed / ዕቃው ከቅርጫት ተወግዷል።")
-
-    return redirect(url_for("cart"))
-
-
 
 # ---------------- CHECKOUT ALL CART ITEMS ----------------
 
