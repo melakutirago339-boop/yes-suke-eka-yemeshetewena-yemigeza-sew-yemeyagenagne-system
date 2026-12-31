@@ -944,6 +944,7 @@ def page(title, template, **data):
 
 
 
+
 # ---------------- HOME ----------------
 
 @app.route("/")
@@ -990,28 +991,32 @@ def home():
 
         # All available products price summary
         summary_products = db.execute("""
-            SELECT id, name, unit, price,
-                  COALESCE(
-    NULLIF(stock_quantity, 0),
-    stock,
-    0
-) AS available_stock
+            SELECT
+                id,
+                name,
+                unit,
+                price,
+                COALESCE(
+                    NULLIF(stock_quantity, 0),
+                    stock,
+                    0
+                ) AS available_stock
             FROM products
             WHERE status IN ('Available', 'Active')
             ORDER BY id ASC
         """).fetchall()
 
     # Calculate total stock quantity
-total_stock_quantity = sum(
-    row["available_stock"] or 0
-    for row in summary_products
-)
+    total_stock_quantity = sum(
+        row["available_stock"] or 0
+        for row in summary_products
+    )
 
-# Calculate total value of all available stock
-total_whole_item_price = sum(
-    (row["price"] or 0) * (row["available_stock"] or 0)
-    for row in summary_products
-)
+    # Calculate total value of all available stock
+    total_whole_item_price = sum(
+        (row["price"] or 0) * (row["available_stock"] or 0)
+        for row in summary_products
+    )
 
     return page("Home", """
 
@@ -1054,115 +1059,107 @@ total_whole_item_price = sum(
       </form>
     </div>
 
+    <!-- PRICE SUMMARY -->
 
-<!-- PRICE SUMMARY -->
+    <div class="card">
 
-<div class="card">
+      <h2>
+        All Products Price Summary /
+        የሁሉም ዕቃዎች ዋጋ ማጠቃለያ
+      </h2>
 
-  <h2>
-    All Products Price Summary /
-    የሁሉም ዕቃዎች ዋጋ ማጠቃለያ
-  </h2>
+      <p>Whole Item Price = Unit Price × Stock.</p>
 
-  <p>
-    Whole Item Price = Unit Price × Stock.
-  </p>
+      <div style="overflow-x:auto">
 
-  <div style="overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse">
 
-    <table style="width:100%;border-collapse:collapse">
+          <thead>
+            <tr style="background:#edf3f8">
+              <th style="padding:12px;text-align:left">
+                Product / ዕቃ
+              </th>
 
-      <thead>
-        <tr style="background:#edf3f8">
-          <th style="padding:12px;text-align:left">
-            Product / ዕቃ
-          </th>
+              <th style="padding:12px;text-align:right">
+                Stock / ክምችት
+              </th>
 
-          <th style="padding:12px;text-align:right">
-            Stock / ክምችት
-          </th>
+              <th style="padding:12px;text-align:right">
+                Unit Price (ETB)
+              </th>
 
-          <th style="padding:12px;text-align:right">
-            Unit Price (ETB)
-          </th>
+              <th style="padding:12px;text-align:right">
+                Whole Price (ETB)
+              </th>
+            </tr>
+          </thead>
 
-          <th style="padding:12px;text-align:right">
-            Whole Price (ETB)
-          </th>
-        </tr>
-      </thead>
+          <tbody>
 
-      <tbody>
+            {% for item in summary_products %}
 
-        {% for item in summary_products %}
+              <tr style="border-bottom:1px solid #e3eaf0">
 
-          <tr style="border-bottom:1px solid #e3eaf0">
+                <td style="padding:12px">
+                  {{ item.name }}
+                </td>
 
-            <td style="padding:12px">
-              {{ item.name }}
-            </td>
+                <td style="padding:12px;text-align:right">
+                  {{ "{:,.2f}".format(item.available_stock or 0) }}
+                  {{ item.unit or "Piece" }}
+                </td>
 
-            <td style="padding:12px;text-align:right">
-              {{ "{:,.2f}".format(item.available_stock or 0) }}
-              {{ item.unit or "Piece" }}
-            </td>
+                <td style="padding:12px;text-align:right">
+                  {{ "{:,.2f}".format(item.price or 0) }}
+                </td>
 
-            <td style="padding:12px;text-align:right">
-              {{ "{:,.2f}".format(item.price or 0) }}
-            </td>
+                <td style="padding:12px;text-align:right">
+                  {{ "{:,.2f}".format(
+                    (item.price or 0) * (item.available_stock or 0)
+                  ) }}
+                </td>
 
-            <td style="padding:12px;text-align:right">
-              {{ "{:,.2f}".format(
-                (item.price or 0) * (item.available_stock or 0)
-              ) }}
-            </td>
+              </tr>
 
-          </tr>
+            {% else %}
 
-        {% else %}
+              <tr>
+                <td colspan="4" style="padding:12px;text-align:center">
+                  No products available yet.
+                </td>
+              </tr>
 
-          <tr>
-            <td colspan="4" style="padding:12px;text-align:center">
-              No products available yet.
-            </td>
-          </tr>
+            {% endfor %}
 
-        {% endfor %}
+          </tbody>
 
-      </tbody>
+          <tfoot>
 
-      <tfoot>
+            <tr style="background:#e8f7f1;font-weight:bold">
 
-        <tr style="background:#e8f7f1;font-weight:bold">
+              <td style="padding:12px">
+                TOTAL / ጠቅላላ
+              </td>
 
-          <td colspan="1" style="padding:12px">
-            TOTAL / ጠቅላላ
-          </td>
+              <td style="padding:12px;text-align:right">
+                {{ "{:,.2f}".format(total_stock_quantity) }}
+              </td>
 
-          <td style="padding:12px;text-align:right">
-            {{ "{:,.2f}".format(total_stock_quantity) }}
-          </td>
+              <td style="padding:12px;text-align:right">—</td>
 
-          <td style="padding:12px;text-align:right">
-            —
-          </td>
+              <td style="padding:12px;text-align:right">
+                {{ "{:,.2f}".format(total_whole_item_price) }} ETB
+              </td>
 
-          <td style="padding:12px;text-align:right">
-            {{ "{:,.2f}".format(total_whole_item_price) }} ETB
-          </td>
+            </tr>
 
-        </tr>
+          </tfoot>
 
-      </tfoot>
+        </table>
 
-    </table>
+      </div>
 
-  </div>
-
-</div>
-
-<!-- LATEST PRODUCTS -->
-
+    </div>
 
     <!-- LATEST PRODUCTS -->
 
@@ -1213,7 +1210,12 @@ total_whole_item_price = sum(
 
           {% endif %}
 
-          <p>Package size: {{ p.package_size or 1 }} {{ p.package_unit or p.unit or "Piece" }} per {{ p.unit or "Piece" }}</p>
+          <p>
+            Package size:
+            {{ p.package_size or 1 }}
+            {{ p.package_unit or p.unit or "Piece" }}
+            per {{ p.unit or "Piece" }}
+          </p>
 
           <p>Category: {{ p.category }}</p>
 
@@ -1227,9 +1229,7 @@ total_whole_item_price = sum(
             {{ p.sale_type or p.selling_type or "Retail" }}
           </p>
 
-          <p class="muted">
-            {{ p.location }}
-          </p>
+          <p class="muted">{{ p.location }}</p>
 
           <a class="btn" href="/product/{{ p.id }}">
             View Details
@@ -1252,6 +1252,7 @@ total_whole_item_price = sum(
     products=products,
     categories=PRODUCT_CATEGORIES,
     summary_products=summary_products,
+    total_stock_quantity=total_stock_quantity,
     total_whole_item_price=total_whole_item_price
     )
 
