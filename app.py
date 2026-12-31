@@ -30,10 +30,22 @@ ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
 
 
 # Product categories and selling options
-PRODUCT_CATEGORIES = ['Food & Groceries', 'Pasta & Macaroni', 'Flour & Sugar', 'Rice & Grains', 'Pulses & Legumes', 'Nuts & Snacks', 'Spices & Seasonings', 'Cooking Oil', 'Bath & Body Soap', 'Laundry & Cleaning', 'Agriculture & Seeds', 'Livestock & Animal Products', 'Electronics', 'Phones', 'Computers', 'Cars & Motorcycles', 'Houses & Buildings', 'Land', 'Clothing', 'Shoes', 'Furniture & Household', 'Machinery & Equipment', 'Construction Materials', 'Beauty & Personal Care', 'Other']
+PRODUCT_CATEGORIES = [
+    'Food & Groceries', 'Pasta & Macaroni', 'Flour & Sugar',
+    'Rice & Grains', 'Pulses & Legumes', 'Nuts & Snacks',
+    'Spices & Seasonings', 'Cooking Oil', 'Salt & Seasonings',
+    'Bath & Body Soap', 'Laundry & Cleaning', 'Laundry Soap',
+    'Shampoo', 'Hair Care', 'Soft Drinks', 'Juice & Beverages',
+    'Agriculture & Seeds', 'Livestock & Animal Products',
+    'Electronics', 'Phones', 'Computers', 'Cars & Motorcycles',
+    'Houses & Buildings', 'Land', 'Clothing', 'Shoes',
+    'Furniture & Household', 'Machinery & Equipment',
+    'Construction Materials', 'Beauty & Personal Care', 'Other'
+]
 PRODUCT_UNITS = ["Piece", "kg", "gram", "quintal", "ton", "liter", "ml",
                  "pack", "carton", "bag", "bottle", "set", "meter", "pair"]
 SALE_TYPES = ["Retail / ችርቻሮ", "Wholesale / ጅምላ", "Both / ሁለቱም"]
+PACKAGE_UNITS = ["liter", "ml", "kg", "gram", "piece"]
 
 
 
@@ -126,6 +138,8 @@ def init_db():
                 wholesale_price REAL DEFAULT 0,
                 stock REAL DEFAULT 0,
                 stock_quantity REAL DEFAULT 0,
+                package_size REAL DEFAULT 1,
+                package_unit TEXT DEFAULT '',
                 unit TEXT DEFAULT 'Piece',
                 selling_type TEXT DEFAULT 'Retail',
                 sale_type TEXT DEFAULT 'Retail',
@@ -150,6 +164,8 @@ def init_db():
             "wholesale_price": "REAL DEFAULT 0",
             "stock": "REAL DEFAULT 0",
             "stock_quantity": "REAL DEFAULT 0",
+            "package_size": "REAL DEFAULT 1",
+            "package_unit": "TEXT DEFAULT ''",
             "unit": "TEXT DEFAULT 'Piece'",
             "selling_type": "TEXT DEFAULT 'Retail'",
             "sale_type": "TEXT DEFAULT 'Retail'",
@@ -1174,6 +1190,8 @@ def home():
 
           {% endif %}
 
+          <p>Package size: {{ p.package_size or 1 }} {{ p.package_unit or p.unit or "Piece" }} per {{ p.unit or "Piece" }}</p>
+
           <p>Category: {{ p.category }}</p>
 
           <p>
@@ -1350,6 +1368,8 @@ def add_product():
         sale_types = request.form.getlist("sale_type[]")
         pricing_methods = request.form.getlist("pricing_method[]")
         quantities = request.form.getlist("stock_quantity[]")
+        package_sizes = request.form.getlist("package_size[]")
+        package_units = request.form.getlist("package_unit[]")
         prices = request.form.getlist("price[]")
         wholesale_prices = request.form.getlist("wholesale_price[]")
         wholesale_minimums = request.form.getlist("wholesale_min_quantity[]")
@@ -1365,7 +1385,7 @@ def add_product():
 
         all_lists = [
             categories, units, sale_types, pricing_methods,
-            quantities, prices, wholesale_prices,
+            quantities, package_sizes, package_units, prices, wholesale_prices,
             wholesale_minimums, locations, descriptions
         ]
 
@@ -1410,6 +1430,8 @@ def add_product():
                     raise ValueError(f"Row {i + 1}: Invalid pricing method.")
 
                 quantity = float(quantities[i])
+                package_size = float(package_sizes[i] or 1)
+                package_unit = package_units[i].strip()
                 entered_price = float(prices[i])
 
                 wholesale_price = float(
@@ -1421,11 +1443,26 @@ def add_product():
                 )
 
                 numeric_values = (
-                    quantity, entered_price, wholesale_price, wholesale_minimum
+                    quantity, package_size, entered_price, wholesale_price, wholesale_minimum
                 )
                 if not all(math.isfinite(value) for value in numeric_values):
                     raise ValueError(
                         f"Row {i + 1}: Enter valid finite numbers only."
+                    )
+
+                if package_size <= 0 or package_unit not in PACKAGE_UNITS:
+                    raise ValueError(
+                        f"Row {i + 1}: Enter a valid package size and package unit."
+                    )
+
+                if category == "Cooking Oil" and (package_unit != "liter" or not 1 <= package_size <= 5):
+                    raise ValueError(
+                        f"Row {i + 1}: Cooking oil container size must be 1–5 liters."
+                    )
+
+                if category in ("Juice & Beverages", "Soft Drinks") and (package_unit != "liter" or package_size > 20):
+                    raise ValueError(
+                        f"Row {i + 1}: Juice and soft-drink package size must be in liters and no more than 20 liters."
                     )
 
                 if quantity <= 0 or entered_price <= 0:
@@ -1491,6 +1528,8 @@ def add_product():
                     "sale_type": sale_type,
                     "method": method,
                     "quantity": quantity,
+                    "package_size": package_size,
+                    "package_unit": package_unit,
                     "price": unit_price,
                     "wholesale_price": wholesale_price,
                     "wholesale_minimum": wholesale_minimum,
@@ -1543,12 +1582,14 @@ def add_product():
                             selling_type,
                             stock_quantity,
                             stock,
+                            package_size,
+                            package_unit,
                             wholesale_price,
                             wholesale_min_quantity,
                             min_wholesale_qty,
                             pricing_method
                         )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
                         user_id,
                         user_id,
@@ -1563,6 +1604,8 @@ def add_product():
                         p["sale_type"],
                         p["quantity"],
                         p["quantity"],
+                        p["package_size"],
+                        p["package_unit"],
                         p["wholesale_price"],
                         p["wholesale_minimum"],
                         p["wholesale_minimum"],
@@ -1613,7 +1656,9 @@ def add_product():
               <th>Unit</th>
               <th>Selling Type</th>
               <th>Pricing Method</th>
-              <th>Stock</th>
+              <th>Stock (Packages)</th>
+              <th>Package Size</th>
+              <th>Package Unit</th>
               <th>Unit Price / Entered Price</th>
               <th>Wholesale Price</th>
               <th>Retail Total</th>
@@ -1677,6 +1722,23 @@ def add_product():
                        step="any"
                        value="1"
                        required>
+              </td>
+
+              <td>
+                <input name="package_size[]"
+                       type="number"
+                       min="0.01"
+                       step="any"
+                       value="1"
+                       required>
+              </td>
+
+              <td>
+                <select name="package_unit[]" required>
+                  {% for pu in package_units %}
+                    <option value="{{ pu }}">{{ pu }}</option>
+                  {% endfor %}
+                </select>
               </td>
 
               <td>
@@ -1897,7 +1959,7 @@ function updateTable() {
 
             if (input.type === "file") {
                 input.value = "";
-            } else if (input.name === "stock_quantity[]") {
+            } else if (input.name === "stock_quantity[]" || input.name === "package_size[]") {
                 input.value = "1";
             } else if (input.name === "wholesale_price[]") {
                 input.value = "0";
@@ -1960,7 +2022,8 @@ newRow.querySelector(".row-wholesale-total").textContent =
     """,
     categories=PRODUCT_CATEGORIES,
     units=PRODUCT_UNITS,
-    sale_types=SALE_TYPES
+    sale_types=SALE_TYPES,
+    package_units=PACKAGE_UNITS
     )
 
 
@@ -2102,6 +2165,8 @@ def cart():
                     "image": product["image"],
                     "quantity": quantity,
                     "unit": product["unit"] or "Piece",
+                    "package_size": product["package_size"] or 1,
+                    "package_unit": product["package_unit"] or product["unit"] or "Piece",
                     "price": unit_price,
                     "total": line_total,
                     "stock": product["available_stock"]
@@ -2124,6 +2189,7 @@ def cart():
               <th>Product / ዕቃ</th>
               <th>Image / ምስል</th>
               <th>Unit Price / የአንድ መለኪያ ዋጋ</th>
+              <th>Package Size</th>
               <th>Quantity / ብዛት</th>
               <th>Total / ጠቅላላ</th>
               <th>Action / ተግባር</th>
@@ -2155,6 +2221,8 @@ def cart():
                 {{ "{:,.2f}".format(item.price) }} ETB
                 / {{ item.unit }}
               </td>
+
+              <td>{{ item.package_size }} {{ item.package_unit }} / {{ item.unit }}</td>
 
               <td>
 
@@ -2674,6 +2742,8 @@ def product_detail(product_id):
 
       <p><b>Unit:</b> {{ p.unit or "Piece" }}</p>
 
+      <p><b>Package size:</b> {{ p.package_size or 1 }} {{ p.package_unit or p.unit or "Piece" }} per {{ p.unit or "Piece" }}</p>
+
       <p>
         <b>Selling type:</b>
         {{ p.sale_type or p.selling_type or "Retail" }}
@@ -2727,24 +2797,44 @@ def product_detail(product_id):
           <form method="POST" action="/add-to-cart/{{ p.id }}">
 
             <label>
-              Quantity / ብዛት
+              Number of packages / የጥቅል ብዛት
               ({{ p.unit or "Piece" }})
             </label>
 
             <input
-    type="number"
-    name="quantity"
-    min="0.01"
-    max="{{ p.stock_quantity or p.stock }}"
-    value="1"
-    step="any"
-    required>
+              type="number"
+              id="buyerPackageQuantity"
+              name="quantity"
+              min="0.01"
+              max="{{ p.stock_quantity or p.stock }}"
+              value="1"
+              step="any"
+              required>
+
+            <p id="buyerPackageTotal" class="price"></p>
 
             <button type="submit" class="btn">
     🛒 Add to Cart / ወደ ቅርጫት ጨምር
 </button>
 
           </form>
+
+          <script>
+          (function () {
+            const q = document.getElementById("buyerPackageQuantity");
+            const out = document.getElementById("buyerPackageTotal");
+            const size = {{ (p.package_size or 1)|tojson }};
+            const unit = {{ (p.package_unit or p.unit or "Piece")|tojson }};
+            function showPackageTotal() {
+              const count = Number(q.value || 0);
+              out.textContent = count > 0
+                ? "Total quantity: " + (count * size).toLocaleString() + " " + unit
+                : "";
+            }
+            q.addEventListener("input", showPackageTotal);
+            showPackageTotal();
+          })();
+          </script>
 
           <p>
             <a class="btn" href="/order/{{ p.id }}">
@@ -2946,6 +3036,8 @@ def place_order(product_id):
         </p>
       {% endif %}
 
+      <p>Package size: <b>{{ p.package_size or 1 }} {{ p.package_unit or p.unit or "Piece" }}</b> per {{ p.unit or "Piece" }}</p>
+
       <p>Available stock:
         <b>{{ p.available_stock }} {{ p.unit or "Piece" }}</b>
       </p>
@@ -2989,6 +3081,8 @@ def place_order(product_id):
         (p.sale_type or p.selling_type or "Retail")|tojson
     }};
     const unit = {{ (p.unit or "Piece")|tojson }};
+    const packageSize = {{ (p.package_size or 1)|tojson }};
+    const packageUnit = {{ (p.package_unit or p.unit or "Piece")|tojson }};
 
     function calculateOrder() {
 
@@ -3008,7 +3102,8 @@ def place_order(product_id):
         if (quantity > 0) {
             totalDisplay.textContent =
                 "Unit Price: " + price.toFixed(2) + " ETB / " + unit +
-                " | Total Price: " + (quantity * price).toFixed(2) + " ETB";
+                " | Total Price: " + (quantity * price).toFixed(2) + " ETB" +
+                " | Total Quantity: " + (quantity * packageSize).toLocaleString() + " " + packageUnit;
         } else {
             totalDisplay.textContent = "";
         }
@@ -3033,6 +3128,8 @@ def my_orders():
                    products.name AS product_name,
                    products.price AS product_price,
                    products.unit,
+                   products.package_size,
+                   products.package_unit,
                    users.name AS seller_name
             FROM orders
             LEFT JOIN products ON orders.product_id = products.id
@@ -3078,6 +3175,8 @@ def my_orders():
             "product_name": o["product_name"] or "Product no longer available",
             "quantity": o["quantity"],
             "unit": o["unit"] or "Piece",
+            "package_size": o["package_size"] or 1,
+            "package_unit": o["package_unit"] or o["unit"] or "Piece",
             "unit_price": unit_price,
             "line_total": line_total
         })
@@ -3101,7 +3200,8 @@ def my_orders():
           <table style="width:100%;border-collapse:collapse">
             <tr>
               <th>Product</th>
-              <th>Quantity</th>
+              <th>Packages / Quantity</th>
+              <th>Package Size</th>
               <th>Unit Price</th>
               <th>Total</th>
             </tr>
@@ -3110,6 +3210,7 @@ def my_orders():
             <tr>
               <td>{{ item.product_name }}</td>
               <td>{{ item.quantity }} {{ item.unit }}</td>
+              <td>{{ item.package_size }} {{ item.package_unit }}</td>
               <td>{{ "{:,.2f}".format(item.unit_price) }} ETB</td>
               <td>{{ "{:,.2f}".format(item.line_total) }} ETB</td>
             </tr>
@@ -3288,6 +3389,8 @@ def seller_orders():
                    products.name AS product_name,
                    products.price AS product_price,
                    products.unit,
+                   products.package_size,
+                   products.package_unit,
                    COALESCE(orders.buyer_name, users.name) AS buyer_name,
                    COALESCE(orders.buyer_phone, users.phone) AS buyer_phone
             FROM orders
@@ -3335,6 +3438,8 @@ def seller_orders():
             "product_name": o["product_name"] or "Product no longer available",
             "quantity": o["quantity"],
             "unit": o["unit"] or "Piece",
+            "package_size": o["package_size"] or 1,
+            "package_unit": o["package_unit"] or o["unit"] or "Piece",
             "unit_price": unit_price,
             "line_total": line_total
         })
@@ -3359,7 +3464,8 @@ def seller_orders():
           <table style="width:100%;border-collapse:collapse">
             <tr>
               <th>Product</th>
-              <th>Quantity</th>
+              <th>Packages / Quantity</th>
+              <th>Package Size</th>
               <th>Unit Price</th>
               <th>Total</th>
             </tr>
@@ -3368,6 +3474,7 @@ def seller_orders():
             <tr>
               <td>{{ item.product_name }}</td>
               <td>{{ item.quantity }} {{ item.unit }}</td>
+              <td>{{ item.package_size }} {{ item.package_unit }}</td>
               <td>{{ "{:,.2f}".format(item.unit_price) }} ETB</td>
               <td>{{ "{:,.2f}".format(item.line_total) }} ETB</td>
             </tr>
