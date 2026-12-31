@@ -1823,35 +1823,57 @@ def add_product():
 
       </div>
 
-      <div class="card" style="margin-top:15px;">
+      
+<div class="card" style="margin-top:15px;">
 
-        <h3>Price Summary / የዋጋ ማጠቃለያ</h3>
+    <h3>Price Summary / የዋጋ ማጠቃለያ</h3>
 
-        <table>
-          <tbody>
-            <tr>
-              <th>Total Products</th>
-              <td id="totalProducts">1</td>
-            </tr>
+    <div style="overflow-x:auto;">
+        <table style="width:100%; min-width:650px;">
+            <thead>
+                <tr>
+                    <th>Product / ዕቃ</th>
+                    <th>Stock / ብዛት</th>
+                    <th>Unit Price / የአንድ ዋጋ</th>
+                    <th>Whole Item Price / የሙሉ ዕቃ ዋጋ</th>
+                </tr>
+            </thead>
 
-            <tr>
-              <th>Total Stock Quantity</th>
-              <td id="totalStock">1</td>
-            </tr>
-
-           <tr>
-    <th>Grand Retail Total</th>
-    <td id="grandTotal">0.00 ETB</td>
-</tr>
-
-<tr>
-    <th>Grand Wholesale Total</th>
-    <td id="grandWholesaleTotal">0.00 ETB</td>
-</tr>
-          </tbody>
+            <tbody id="productSummaryRows">
+                <tr>
+                    <td colspan="4">No products yet</td>
+                </tr>
+            </tbody>
         </table>
+    </div>
 
-      </div>
+    <hr>
+
+    <table style="width:100%;">
+        <tbody>
+            <tr>
+                <th>Total Products / ጠቅላላ ዕቃ</th>
+                <td id="totalProducts">1</td>
+            </tr>
+
+            <tr>
+                <th>Total Stock Quantity / ጠቅላላ ብዛት</th>
+                <td id="totalStock">1</td>
+            </tr>
+
+            <tr>
+                <th>Total Stock Value / የአክሲዮን ጠቅላላ ዋጋ</th>
+                <td id="grandTotal">0.00 ETB</td>
+            </tr>
+
+            <tr>
+                <th>Grand Wholesale Total / የጅምላ ጠቅላላ ዋጋ</th>
+                <td id="grandWholesaleTotal">0.00 ETB</td>
+            </tr>
+        </tbody>
+    </table>
+
+</div>
 
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:15px;">
 
@@ -1899,6 +1921,7 @@ table.querySelectorAll("input, select, textarea").forEach(field => {
         ) + " ETB";
     }
 
+
 function updateTable() {
 
     let grandTotal = 0;
@@ -1907,9 +1930,17 @@ function updateTable() {
 
     const allRows = rows.querySelectorAll(".product-row");
 
+    const summaryRows = document.getElementById("productSummaryRows");
+
+    summaryRows.innerHTML = "";
+
     allRows.forEach((row, index) => {
 
         row.querySelector(".row-number").textContent = index + 1;
+
+        const productName =
+            row.querySelector('input[name="name[]"]').value.trim()
+            || "Product " + (index + 1);
 
         const quantity = parseFloat(
             row.querySelector(".stock-quantity").value
@@ -1921,10 +1952,12 @@ function updateTable() {
 
         const method = row.querySelector(".pricing-method").value;
 
+        // Calculate unit price.
         const unitPrice = method === "total_stock"
             ? (quantity > 0 ? enteredPrice / quantity : 0)
             : enteredPrice;
 
+        // Whole item price = quantity × unit price.
         const retailTotal = quantity * unitPrice;
 
         const saleType = row.querySelector(".sale-type").value;
@@ -1950,17 +1983,39 @@ function updateTable() {
             ? quantity * wholesaleUnitPrice
             : 0;
 
+        // Update product table totals.
         row.querySelector(".row-total").textContent =
             formatMoney(retailTotal);
 
         row.querySelector(".row-wholesale-total").textContent =
             formatMoney(wholesaleTotal);
 
+        // Add product to Price Summary.
+        const tr = document.createElement("tr");
+
+        const values = [
+            productName,
+            quantity.toLocaleString("en-US"),
+            formatMoney(unitPrice),
+            formatMoney(retailTotal)
+        ];
+
+        values.forEach(value => {
+            const td = document.createElement("td");
+            td.textContent = value;
+            tr.appendChild(td);
+        });
+
+        summaryRows.appendChild(tr);
+
+        // Calculate grand totals.
         grandTotal += retailTotal;
         grandWholesaleTotal += wholesaleTotal;
         totalStock += quantity;
+
     });
 
+    // Update summary.
     document.getElementById("totalProducts").textContent =
         allRows.length;
 
@@ -1972,7 +2027,9 @@ function updateTable() {
 
     document.getElementById("grandWholesaleTotal").textContent =
         formatMoney(grandWholesaleTotal);
+
 }
+
 
     document.getElementById("addRow").addEventListener("click", function() {
 
